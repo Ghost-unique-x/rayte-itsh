@@ -78,6 +78,7 @@ export function renderLoginView(container, callbacks = {}, prefillIdentifier = '
         class="review-fade-card review-fade-active bg-slate-800/80 border border-slate-700 rounded-2xl p-4 space-y-3">
         <div class="relative overflow-hidden rounded-xl border border-slate-700 bg-slate-950">
           <img id="review-slide-image" src="${safeImageUrl(slides[0].imgUrl)}" alt="Reseña comunidad ITSH"
+            onerror="this.onerror=null;this.src='./public/images/universidad_3662_g_74125.png';"
             class="w-full h-44 sm:h-48 object-cover" />
           <span id="review-slide-route"
             class="absolute bottom-2.5 left-2.5 bg-slate-900/85 text-white text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-white/15">

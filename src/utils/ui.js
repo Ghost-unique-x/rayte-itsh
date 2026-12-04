@@ -40,10 +40,21 @@ export function escapeHtml(value) {
 
 export function safeImageUrl(path) {
   if (!path) return '';
-  if (path.startsWith('data:') || path.startsWith('http://') || path.startsWith('https://')) {
-    return path;
+  const trimmed = String(path).trim();
+  if (/^(javascript|vbscript|data:text\/html):/i.test(trimmed)) return '';
+  if (
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://')
+  ) {
+    return trimmed;
   }
-  return encodeURI(path);
+  try {
+    return encodeURI(decodeURI(trimmed));
+  } catch {
+    return encodeURI(trimmed);
+  }
 }
 
 export function toggleHeaderSessionControls(isAuthenticated, userLabel = '') {

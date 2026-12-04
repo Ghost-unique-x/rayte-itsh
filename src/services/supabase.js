@@ -214,11 +214,18 @@ export function saveUserToLocalCache(user) {
   const users = getLocalUsers();
   const idx = users.findIndex((u) => u.id === incoming.id);
   const existing = idx !== -1 ? users[idx] : null;
+  const hasExplicitLocality = Boolean(user && (user.localidad || user.locality));
 
   const merged = existing
     ? {
         ...existing,
         ...incoming,
+        matricula: incoming.matricula || existing.matricula || '',
+        email: incoming.email || existing.email || '',
+        correo: incoming.correo || existing.correo || '',
+        password: incoming.password || existing.password || '',
+        locality: hasExplicitLocality ? incoming.locality : (existing.locality || incoming.locality),
+        localidad: hasExplicitLocality ? incoming.localidad : (existing.localidad || incoming.localidad),
         career: incoming.career || existing.career || '',
         carrera: incoming.career || existing.carrera || '',
         age: incoming.age ?? existing.age ?? null,

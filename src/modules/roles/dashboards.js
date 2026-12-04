@@ -25,6 +25,7 @@ async function renderBaseDashboard(container, user, isDriver) {
       <div class="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div class="flex items-center gap-4 min-w-0">
           <img src="${safeImageUrl(user.facePhoto) || './public/images/LOGO%20PRINCIPAL.jpg'}" alt="${escapeHtml(user.name)}"
+            onerror="this.onerror=null;this.src='./public/images/LOGO%20PRINCIPAL.jpg';"
             class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border border-slate-200 bg-slate-100 flex-shrink-0" />
           <div class="min-w-0">
             <span class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full ${roleMeta.badgeClass}">

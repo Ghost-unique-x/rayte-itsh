@@ -170,7 +170,7 @@ export async function syncOperationalStateFromCloud() {
     const [publicUsersRes, ridesRes, bookingsRes, reviewsRes] = await Promise.all([
       supabaseClient
         .from('usuarios')
-        .select('id, nombre, rol, area_academica, municipio, vehiculo, asientos_max, foto_rostro_url'),
+        .select('id, nombre, rol, area_academica, carrera, edad, municipio, vehiculo, asientos_max, foto_rostro_url, foto_rostro'),
       supabaseClient.from('viajes').select('*').order('created_at', { ascending: false }),
       supabaseClient.from('reservas').select('*').order('created_at', { ascending: false }),
       supabaseClient.from('resenas').select('*').order('created_at', { ascending: false })

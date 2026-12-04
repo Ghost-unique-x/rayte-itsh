@@ -162,6 +162,7 @@ function openRidePreviewModal(ride, user, onBooked) {
           <!-- Perfil del conductor -->
           <div class="flex items-center gap-3.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
             <img src="${safeImageUrl(ride.driverPhoto) || './public/images/LOGO%20PRINCIPAL.jpg'}" alt="${escapeHtml(ride.driverName)}"
+              onerror="this.onerror=null;this.src='./public/images/LOGO%20PRINCIPAL.jpg';"
               class="w-14 h-14 rounded-xl object-cover border border-slate-200 bg-white flex-shrink-0" />
             <div class="min-w-0 flex-1">
               <div class="flex items-center justify-between gap-2">
@@ -444,6 +445,7 @@ function renderPassengerDynamicAreas() {
             <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
               <div class="flex items-center gap-2 min-w-0">
                 <img src="${safeImageUrl(ride.driverPhoto) || './public/images/LOGO%20PRINCIPAL.jpg'}" alt="${escapeHtml(ride.driverName)}"
+                  onerror="this.onerror=null;this.src='./public/images/LOGO%20PRINCIPAL.jpg';"
                   class="w-7 h-7 rounded-full object-cover border border-slate-200 bg-slate-100 flex-shrink-0" />
                 <span class="font-semibold text-slate-700 truncate">${escapeHtml(ride.driverName.split(' ')[0])} • ${escapeHtml(ride.vehicle)}</span>
               </div>
