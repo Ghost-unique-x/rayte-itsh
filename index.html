@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rayte ITSH | Movilidad Universitaria Compartida</title>
+
+  <!-- Tailwind CSS CDN con configuración institucional limpia -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            accent: {
+              DEFAULT: '#1D4ED8',
+              hover: '#1E40AF'
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Fuente Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Librerías externas en navegador (sin empaquetador) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- Estilos personalizados con ruta relativa -->
+  <link rel="stylesheet" href="./src/styles/main.css" />
+</head>
+
+<body class="text-slate-800 antialiased selection:bg-blue-100 selection:text-slate-900 min-h-screen">
+  <div class="min-h-screen flex justify-center py-0 sm:py-6 md:py-8 px-0 sm:px-4 lg:px-6">
+    <div id="app-shell"
+      class="w-full bg-slate-50 sm:rounded-2xl sm:shadow-xl overflow-hidden flex flex-col min-h-screen sm:min-h-[820px] border border-slate-200 relative">
+
+      <!-- Barra superior institucional -->
+      <header
+        class="bg-slate-900 text-white px-4 sm:px-6 py-3.5 flex items-center justify-between sticky top-0 z-30 border-b border-slate-800">
+        <button type="button" id="brand-home-trigger"
+          class="flex items-center gap-3 text-left focus:outline-none">
+          <img src="./public/images/LOGO%20PRINCIPAL.jpg" alt="Logo Rayte ITSH"
+            class="h-11 w-11 rounded-xl object-cover border border-slate-700" />
+          <div>
+            <h1 class="font-extrabold text-base sm:text-lg leading-none tracking-tight text-white">
+              Rayte <span class="text-blue-400 font-bold text-xs sm:text-sm">ITSH</span>
+            </h1>
+            <p class="text-[11px] sm:text-xs text-slate-300 mt-0.5">Comunidad Tecnológica • Huatusco</p>
+          </div>
+        </button>
+
+        <div id="header-actions" class="hidden items-center gap-2.5">
+          <span class="inline-flex items-center gap-1.5 text-[10px] sm:text-xs font-semibold bg-emerald-500/15 text-emerald-300 px-2.5 py-1 rounded-full border border-emerald-500/30">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> EN VIVO
+          </span>
+          <button type="button" id="btn-header-logout"
+            class="text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl transition-colors border border-white/15">
+            Salir
+          </button>
+        </div>
+      </header>
+
+      <!-- Notificación flotante -->
+      <div id="toast"
+        class="hidden fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg border border-slate-700 max-w-[92vw] text-center">
+      </div>
+
+      <!-- Contenedor principal de vistas -->
+      <main id="view-container" class="flex-1 flex flex-col"></main>
+    </div>
+  </div>
+
+  <!-- Contenedor global de modales -->
+  <div id="modals-root"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+
+</html>
