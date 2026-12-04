@@ -70,19 +70,19 @@ export function renderRecoveryView(container, callbacks = {}) {
           <div id="rec-error-step1" class="hidden bg-red-50 border border-red-200 text-red-700 text-xs font-medium p-3 rounded-xl"></div>
           <button type="button" id="btn-send-otp"
             class="w-full py-3 rounded-xl bg-accent hover:bg-accent-hover text-white font-bold text-sm transition-colors">
-            Generar código OTP de 6 dígitos
+            Enviar código OTP al correo
           </button>
         </div>
 
-        <!-- PASO 2: Validar OTP de 6 dígitos (10 min / 3 intentos) -->
+        <!-- PASO 2: Validar OTP de 6 dígitos enviado por correo (10 min / 3 intentos) -->
         <div id="recovery-step-2" class="hidden space-y-4">
           <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1.5">
             <div class="flex items-center justify-between text-[11px] text-slate-500">
-              <span class="font-bold uppercase tracking-wider">Código OTP temporal</span>
+              <span class="font-bold uppercase tracking-wider">Código enviado por correo</span>
               <span>Vigencia restante: <strong id="otp-countdown" class="font-mono text-slate-900">10:00</strong></span>
             </div>
-            <p id="rec-otp-preview" class="font-mono text-2xl font-extrabold text-accent tracking-[0.25em] text-center py-1"></p>
-            <p id="rec-account-meta" class="text-[11px] text-slate-500 text-center"></p>
+            <p id="rec-account-meta" class="text-xs text-slate-700 leading-relaxed"></p>
+            <p class="text-[11px] text-slate-500">Si no aparece en Recibidos, revisa tu carpeta de Spam o Correo no deseado.</p>
           </div>
 
           <div class="space-y-2.5">
@@ -113,7 +113,7 @@ export function renderRecoveryView(container, callbacks = {}) {
               </button>
               <button type="button" id="btn-otp-resend"
                 class="text-xs font-semibold text-accent hover:underline">
-                Generar nuevo código OTP
+                Reenviar código OTP
               </button>
             </div>
           </div>
@@ -207,14 +207,14 @@ export function renderRecoveryView(container, callbacks = {}) {
 
     if (sendBtn) {
       sendBtn.disabled = true;
-      sendBtn.textContent = 'Verificando correo...';
+      sendBtn.textContent = 'Enviando código al correo...';
     }
 
     const res = await startEmailOtpRecovery(emailVal);
 
     if (sendBtn) {
       sendBtn.disabled = false;
-      sendBtn.textContent = 'Generar código OTP de 6 dígitos';
+      sendBtn.textContent = 'Enviar código OTP al correo';
     }
 
     if (!res.ok) {
@@ -231,16 +231,14 @@ export function renderRecoveryView(container, callbacks = {}) {
     document.getElementById('recovery-step-3')?.classList.add('hidden');
     highlightStep(2);
 
-    const preview = document.getElementById('rec-otp-preview');
     const meta = document.getElementById('rec-account-meta');
     const attemptsLabel = document.getElementById('otp-attempts-label');
     const otpInput = document.getElementById('rec-otp-input');
     const validateBtn = document.getElementById('btn-validate-otp');
     const err2 = document.getElementById('rec-error-step2');
 
-    if (preview) preview.textContent = res.session.otp;
     if (meta) {
-      meta.innerHTML = `Destinatario: <strong>${escapeHtml(res.session.email)}</strong> (${escapeHtml(res.session.name)})`;
+      meta.innerHTML = `Enviamos un código de 6 dígitos a <strong>${escapeHtml(res.session.maskedEmail)}</strong>. Ingrésalo aquí para continuar.`;
     }
     if (attemptsLabel) attemptsLabel.textContent = 'Intentos disponibles: 3 de 3';
     if (otpInput) {
@@ -250,6 +248,7 @@ export function renderRecoveryView(container, callbacks = {}) {
     }
     if (validateBtn) validateBtn.disabled = false;
     err2?.classList.add('hidden');
+    showToast('Código OTP enviado a tu correo.');
 
     startCountdownUi(res.session.expiresAt);
   }
@@ -279,12 +278,23 @@ export function renderRecoveryView(container, callbacks = {}) {
     document.getElementById('rec-email')?.focus();
   });
 
-  document.getElementById('btn-validate-otp')?.addEventListener('click', () => {
+  document.getElementById('btn-validate-otp')?.addEventListener('click', async () => {
     const otpInput = document.getElementById('rec-otp-input')?.value || '';
     const err2 = document.getElementById('rec-error-step2');
     const attemptsLabel = document.getElementById('otp-attempts-label');
     const validateBtn = document.getElementById('btn-validate-otp');
-    const res = verifyRecoveryOtpCode(otpInput);
+
+    if (validateBtn) {
+      validateBtn.disabled = true;
+      validateBtn.textContent = 'Validando...';
+    }
+
+    const res = await verifyRecoveryOtpCode(otpInput);
+
+    if (validateBtn) {
+      validateBtn.disabled = false;
+      validateBtn.textContent = 'Validar código';
+    }
 
     if (!res.ok) {
       if (attemptsLabel && typeof res.remainingAttempts === 'number') {

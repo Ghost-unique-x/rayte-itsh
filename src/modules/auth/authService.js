@@ -3,6 +3,8 @@ import {
   INTERNAL_ADMIN_ACCOUNTS,
   MUNICIPALITIES,
   SESSION_KEY,
+  SUPABASE_ANON_KEY,
+  SUPABASE_URL,
   VEHICLE_CAPACITY
 } from '../../config/constants.js';
 import {
@@ -12,7 +14,6 @@ import {
   normalizeUser,
   resolveUserStoragePhotos,
   safeSupabaseInsert,
-  safeSupabaseUpdate,
   saveUserToLocalCache,
   supabaseClient,
   uploadDocumentToStorage
@@ -20,7 +21,7 @@ import {
 
 let activeRecoverySession = null;
 const OTP_TTL_MS = 10 * 60 * 1000;
-const OTP_MAX_ATTEMPTS = 3;
+const RECOVERY_OTP_ENDPOINT = `${SUPABASE_URL}/functions/v1/recovery-otp`;
 
 function matchesLoginIdentifier(user, queryLower) {
   const mat = (user.matricula || '').trim().toLowerCase();
@@ -259,14 +260,30 @@ export async function registerNewUser(payload, files, previews, onProgress) {
   return { ok: true, user: normalized, savedInSupabase };
 }
 
-function generateSixDigitOtp() {
-  const num = Math.floor(100000 + Math.random() * 900000);
-  return String(num);
+async function callRecoveryOtpApi(payload) {
+  try {
+    const res = await fetch(RECOVERY_OTP_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+      },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => null);
+    if (!data) {
+      return { ok: false, error: 'Respuesta inesperada del servicio de recuperación.' };
+    }
+    return data;
+  } catch {
+    return { ok: false, error: 'No se pudo conectar con el servicio de correo. Verifica tu conexión.' };
+  }
 }
 
 /**
- * Paso 1 OTP: valida correo en Supabase / local, genera OTP de 6 dígitos (10 min, 3 intentos)
- * y prepara el payload estándar de correo.
+ * Paso 1 OTP: solicita al servidor generar el código (SHA-256) y enviarlo por correo real.
+ * El navegador nunca recibe ni muestra el OTP.
  */
 export async function startEmailOtpRecovery(email) {
   const cleanEmail = (email || '').trim().toLowerCase();
@@ -274,115 +291,68 @@ export async function startEmailOtpRecovery(email) {
     return { ok: false, error: 'Ingresa tu correo electrónico personal registrado.' };
   }
 
-  let matchedUser = null;
-  if (supabaseClient) {
-    try {
-      const { data } = await supabaseClient
-        .from('usuarios')
-        .select('*')
-        .ilike('correo', cleanEmail)
-        .maybeSingle();
-
-      if (data) matchedUser = normalizeUser(data);
-    } catch (err) {
-      console.warn('Error consultando correo en Supabase:', err);
-    }
+  const res = await callRecoveryOtpApi({ action: 'send', email: cleanEmail });
+  if (!res.ok) {
+    return res;
   }
-
-  if (!matchedUser) {
-    matchedUser = getLocalUsers().find((u) => (u.email || '').toLowerCase() === cleanEmail) || null;
-  }
-
-  if (!matchedUser) {
-    return { ok: false, error: 'No existe ninguna cuenta registrada con ese correo electrónico.' };
-  }
-
-  const otp = generateSixDigitOtp();
-  const expiresAt = Date.now() + OTP_TTL_MS;
-
-  const emailPayload = {
-    to: matchedUser.email,
-    subject: 'Rayte ITSH — Código de recuperación de acceso (OTP)',
-    otp,
-    text: `Tu código temporal Rayte ITSH es ${otp}. Expira en 10 minutos (máximo 3 intentos). Tu usuario/matrícula es ${matchedUser.matricula}.`
-  };
 
   activeRecoverySession = {
-    userId: matchedUser.id,
-    email: matchedUser.email,
-    matricula: matchedUser.matricula,
-    name: matchedUser.name,
-    otp,
-    expiresAt,
-    attempts: 0,
-    maxAttempts: OTP_MAX_ATTEMPTS,
+    email: cleanEmail,
+    maskedEmail: res.maskedEmail || cleanEmail,
+    expiresAt: res.expiresAt || (Date.now() + OTP_TTL_MS),
     verified: false,
-    used: false,
-    emailPayload
+    resetToken: ''
   };
 
   return { ok: true, session: { ...activeRecoverySession } };
 }
 
 /**
- * Paso 2 OTP: verifica los 6 dígitos, controla límite de 3 intentos y vigencia de 10 minutos.
+ * Paso 2 OTP: valida los 6 dígitos en servidor (máx. 3 intentos, 10 minutos).
  */
-export function verifyRecoveryOtpCode(inputOtp) {
-  if (!activeRecoverySession || activeRecoverySession.used) {
+export async function verifyRecoveryOtpCode(inputOtp) {
+  if (!activeRecoverySession || !activeRecoverySession.email) {
     return { ok: false, locked: true, error: 'No hay un código activo. Solicita uno nuevo.' };
   }
 
   if (Date.now() > activeRecoverySession.expiresAt) {
-    activeRecoverySession.used = true;
+    activeRecoverySession = null;
     return { ok: false, expired: true, error: 'El código OTP expiró (límite de 10 minutos). Solicita uno nuevo.' };
   }
 
   const cleanOtp = String(inputOtp || '').replace(/\D/g, '').trim();
   if (cleanOtp.length !== 6) {
-    return {
-      ok: false,
-      remainingAttempts: activeRecoverySession.maxAttempts - activeRecoverySession.attempts,
-      error: 'Ingresa el código numérico completo de 6 dígitos.'
-    };
+    return { ok: false, error: 'Ingresa el código numérico completo de 6 dígitos.' };
   }
 
-  if (cleanOtp !== activeRecoverySession.otp) {
-    activeRecoverySession.attempts += 1;
-    const remaining = Math.max(0, activeRecoverySession.maxAttempts - activeRecoverySession.attempts);
+  const res = await callRecoveryOtpApi({
+    action: 'verify',
+    email: activeRecoverySession.email,
+    otp: cleanOtp
+  });
 
-    if (remaining === 0) {
-      activeRecoverySession.used = true;
-      return {
-        ok: false,
-        locked: true,
-        remainingAttempts: 0,
-        error: 'Se agotaron los 3 intentos permitidos. El código fue invalidado; genera uno nuevo.'
-      };
+  if (!res.ok) {
+    if (res.locked || res.expired) {
+      activeRecoverySession = null;
     }
-
-    return {
-      ok: false,
-      locked: false,
-      remainingAttempts: remaining,
-      error: `Código incorrecto. Te quedan ${remaining} ${remaining === 1 ? 'intento' : 'intentos'}.`
-    };
+    return res;
   }
 
   activeRecoverySession.verified = true;
+  activeRecoverySession.resetToken = res.resetToken || '';
   return {
     ok: true,
-    matricula: activeRecoverySession.matricula,
-    email: activeRecoverySession.email,
-    name: activeRecoverySession.name
+    matricula: res.matricula || '',
+    email: res.email || activeRecoverySession.email
   };
 }
 
 /**
- * Paso 3 OTP: actualiza la contraseña en Supabase e invalida inmediatamente el OTP.
+ * Paso 3 OTP: actualiza la contraseña en servidor e invalida inmediatamente el OTP.
  */
 export async function saveRecoveredPassword(newPassword, confirmPassword) {
-  if (!activeRecoverySession || !activeRecoverySession.verified || activeRecoverySession.used) {
-    return { ok: false, error: 'Debes validar tu código OTP vigente antes de guardar una nueva contraseña.' };
+  if (!activeRecoverySession || !activeRecoverySession.verified || !activeRecoverySession.resetToken) {
+    return { ok: false, error: 'Debes validar el código enviado a tu correo antes de guardar.' };
   }
 
   if (Date.now() > activeRecoverySession.expiresAt) {
@@ -398,20 +368,26 @@ export async function saveRecoveredPassword(newPassword, confirmPassword) {
     return { ok: false, error: 'Las contraseñas ingresadas no coinciden.' };
   }
 
-  const targetUserId = activeRecoverySession.userId;
-  const recoveredIdentifier = activeRecoverySession.matricula || activeRecoverySession.email;
+  const targetEmail = activeRecoverySession.email;
+  const res = await callRecoveryOtpApi({
+    action: 'reset',
+    email: targetEmail,
+    resetToken: activeRecoverySession.resetToken,
+    newPassword
+  });
 
-  await safeSupabaseUpdate('usuarios', targetUserId, { password: newPassword }, { password: newPassword });
+  if (!res.ok) {
+    return res;
+  }
 
-  const localUser = getLocalUsers().find((u) => u.id === targetUserId);
+  const localUser = getLocalUsers().find((u) => (u.email || '').toLowerCase() === targetEmail);
   if (localUser) {
     saveUserToLocalCache({ ...localUser, password: newPassword });
   }
 
-  // Invalidación inmediata tras usar el OTP
   activeRecoverySession = null;
   broadcastSync('USERS_CHANGED');
-  return { ok: true, identifier: recoveredIdentifier };
+  return { ok: true, identifier: res.identifier || targetEmail };
 }
 
 export function clearRecoverySession() {
