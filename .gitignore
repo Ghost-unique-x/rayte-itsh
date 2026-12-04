@@ -1,0 +1,12 @@
+# Variables de entorno y secretos locales (NUNCA subir a GitHub)
+.env
+.env.*
+
+# Dependencias y compilaciones locales
+node_modules/
+dist/
+
+# Archivos de sistema y editores
+.DS_Store
+Thumbs.db
+*.log
