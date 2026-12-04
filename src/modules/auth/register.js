@@ -24,7 +24,7 @@ export function renderRegisterView(container, callbacks = {}) {
         <div class="flex items-center justify-between border-b border-slate-200 pb-3">
           <div>
             <h3 class="text-lg font-extrabold text-slate-900">Crear cuenta</h3>
-            <p class="text-xs text-slate-500">Solo disponible para Pasajero o Conductor</p>
+            <p class="text-xs text-slate-500">Puedes crear un perfil de Pasajero y otro de Conductor con tus mismos datos</p>
           </div>
           <button type="button" id="btn-register-back"
             class="text-xs font-semibold text-slate-600 hover:text-accent">

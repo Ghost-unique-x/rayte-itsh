@@ -1,7 +1,7 @@
 import { RESENAS_IMAGE_POOL, REVIEW_SNIPPETS } from '../../config/constants.js';
 import { escapeHtml, safeImageUrl, showToast } from '../../utils/ui.js';
 import { renderAuthSplitLayout } from './authLayout.js';
-import { loginWithCredentials } from './authService.js';
+import { activateUserAccountSession, loginWithCredentials } from './authService.js';
 
 let reviewsCarouselTimer = null;
 
@@ -170,7 +170,20 @@ export function renderLoginView(container, callbacks = {}, prefillIdentifier = '
           </button>
         </form>
 
-        <div class="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <!-- Selector cuando el mismo usuario tiene cuenta de Pasajero y Conductor -->
+        <div id="login-role-chooser" class="hidden space-y-4">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <h4 class="text-sm font-extrabold text-slate-900">¿Con qué perfil deseas ingresar?</h4>
+            <p class="text-xs text-slate-600 mt-0.5">Tienes cuentas activas para ambos roles con estas credenciales.</p>
+          </div>
+          <div id="login-role-options" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+          <button type="button" id="btn-login-role-back"
+            class="text-xs font-semibold text-slate-600 hover:text-accent">
+            ← Volver a Iniciar sesión
+          </button>
+        </div>
+
+        <div id="login-footer-links" class="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <button type="button" id="btn-go-register"
             class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:border-accent text-slate-800 hover:text-accent text-xs font-bold transition-colors">
             Crear cuenta
@@ -291,6 +304,53 @@ export function renderLoginView(container, callbacks = {}, prefillIdentifier = '
         errEl.textContent = res.error;
         errEl.classList.remove('hidden');
       }
+      return;
+    }
+
+    if (res.requiresRoleSelection && Array.isArray(res.accounts)) {
+      errEl?.classList.add('hidden');
+      const formEl = document.getElementById('login-form');
+      const footerEl = document.getElementById('login-footer-links');
+      const chooserEl = document.getElementById('login-role-chooser');
+      const optionsEl = document.getElementById('login-role-options');
+
+      formEl?.classList.add('hidden');
+      footerEl?.classList.add('hidden');
+      chooserEl?.classList.remove('hidden');
+
+      if (optionsEl) {
+        optionsEl.innerHTML = res.accounts.map((acc) => {
+          const isDriver = acc.role === 'conductor';
+          return `
+            <button type="button" data-pick-account="${escapeHtml(acc.id)}"
+              class="btn-pick-login-role border border-slate-300 hover:border-accent bg-white hover:bg-blue-50/50 p-4 rounded-xl text-left transition-colors space-y-1">
+              <div class="text-sm font-extrabold text-slate-900">
+                ${isDriver ? '🚗 Entrar como Conductor' : '🎒 Entrar como Pasajero'}
+              </div>
+              <div class="text-[11px] text-slate-600 truncate">
+                ${isDriver ? escapeHtml(acc.vehicle || 'Conductor ITSH') : escapeHtml(acc.career || 'Comunidad ITSH')}
+              </div>
+            </button>
+          `;
+        }).join('');
+
+        optionsEl.querySelectorAll('.btn-pick-login-role').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const chosen = res.accounts.find((a) => a.id === btn.getAttribute('data-pick-account'));
+            if (!chosen) return;
+            const activeUser = await activateUserAccountSession(chosen);
+            stopHomeReviewsCarousel();
+            showToast(`Bienvenido, ${activeUser.name.split(' ')[0]}`);
+            onLoginSuccess?.(activeUser);
+          });
+        });
+      }
+
+      document.getElementById('btn-login-role-back')?.addEventListener('click', () => {
+        chooserEl?.classList.add('hidden');
+        formEl?.classList.remove('hidden');
+        footerEl?.classList.remove('hidden');
+      }, { once: true });
       return;
     }
 

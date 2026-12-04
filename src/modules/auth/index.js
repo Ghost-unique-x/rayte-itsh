@@ -4,6 +4,7 @@ export {
   setUserSession,
   logoutUser,
   loginWithCredentials,
+  activateUserAccountSession,
   registerNewUser,
   startEmailOtpRecovery,
   verifyRecoveryOtpCode,

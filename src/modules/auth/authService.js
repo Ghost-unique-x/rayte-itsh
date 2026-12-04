@@ -71,52 +71,86 @@ export function logoutUser() {
   sessionStorage.removeItem(ADMIN_SESSION_KEY);
 }
 
+export async function activateUserAccountSession(user) {
+  const saved = saveUserToLocalCache(user);
+  await resolveUserStoragePhotos(saved);
+  setUserSession(user.id);
+  return getCurrentUser() || saved;
+}
+
 export async function loginWithCredentials(identifier, password) {
   const queryLower = (identifier || '').trim().toLowerCase();
   if (!queryLower || !password) {
     return { ok: false, error: 'Ingresa tu usuario y contraseña.' };
   }
 
-  let matchedUser = null;
+  const matchedMap = new Map();
+  let foundAdminMatch = false;
 
   if (supabaseClient) {
     try {
       const { data, error } = await supabaseClient.from('usuarios').select('*');
       if (!error && Array.isArray(data)) {
-        const found = data.find((raw) => {
+        data.forEach((raw) => {
           const user = normalizeUser(raw);
-          return matchesLoginIdentifier(user, queryLower) && user.password === password;
+          if (matchesLoginIdentifier(user, queryLower) && user.password === password) {
+            if (user.role === 'pasajero' || user.role === 'conductor') {
+              matchedMap.set(user.id, user);
+            } else {
+              foundAdminMatch = true;
+            }
+          }
         });
-        if (found) matchedUser = normalizeUser(found);
       }
     } catch (err) {
       console.warn('Error consultando usuarios en Supabase, usando respaldo local:', err);
     }
   }
 
-  if (!matchedUser) {
-    matchedUser =
-      getLocalUsers().find((u) => matchesLoginIdentifier(u, queryLower) && u.password === password) || null;
+  if (matchedMap.size === 0 && !foundAdminMatch) {
+    getLocalUsers().forEach((u) => {
+      if (matchesLoginIdentifier(u, queryLower) && u.password === password) {
+        if (u.role === 'pasajero' || u.role === 'conductor') {
+          matchedMap.set(u.id, u);
+        } else {
+          foundAdminMatch = true;
+        }
+      }
+    });
   }
 
-  if (!matchedUser) {
+  const matchedUsers = Array.from(matchedMap.values());
+
+  if (matchedUsers.length === 0) {
+    if (foundAdminMatch) {
+      return {
+        ok: false,
+        error: 'Las cuentas administrativas deben ingresar desde el botón rojo "Administrador".'
+      };
+    }
     return {
       ok: false,
       error: 'Usuario o contraseña incorrectos. Verifica tu número de control/personal o correo.'
     };
   }
 
-  if (matchedUser.role !== 'pasajero' && matchedUser.role !== 'conductor') {
-    return {
-      ok: false,
-      error: 'Las cuentas administrativas deben ingresar desde el botón rojo "Administrador".'
-    };
+  if (matchedUsers.length === 1) {
+    const activeUser = await activateUserAccountSession(matchedUsers[0]);
+    return { ok: true, user: activeUser };
   }
 
-  const saved = saveUserToLocalCache(matchedUser);
-  await resolveUserStoragePhotos(saved);
-  setUserSession(matchedUser.id);
-  return { ok: true, user: getCurrentUser() || saved };
+  const hydratedAccounts = await Promise.all(
+    matchedUsers.map(async (u) => {
+      const saved = saveUserToLocalCache(u);
+      return (await resolveUserStoragePhotos(saved)) || saved;
+    })
+  );
+
+  return {
+    ok: true,
+    requiresRoleSelection: true,
+    accounts: hydratedAccounts
+  };
 }
 
 export async function registerNewUser(payload, files, previews, onProgress) {
@@ -175,25 +209,40 @@ export async function registerNewUser(payload, files, previews, onProgress) {
 
   const matLower = matricula.trim().toLowerCase();
   const emailLower = email.trim().toLowerCase();
+  const roleLabel = role === 'conductor' ? 'Conductor' : 'Pasajero';
 
+  // Permitir que una misma persona tenga perfil de Pasajero y perfil de Conductor,
+  // evitando únicamente duplicar el mismo rol con la misma matrícula o correo.
   const localDup = getLocalUsers().some(
-    (u) => (u.matricula || '').toLowerCase() === matLower || (u.email || '').toLowerCase() === emailLower
+    (u) =>
+      u.role === role &&
+      ((u.matricula || '').trim().toLowerCase() === matLower ||
+        (u.email || '').trim().toLowerCase() === emailLower)
   );
   if (localDup) {
-    return { ok: false, error: 'Ya existe una cuenta registrada con ese número de control/personal o correo.' };
+    return {
+      ok: false,
+      error: `Ya existe una cuenta de ${roleLabel} registrada con ese número de control/personal o correo.`
+    };
   }
 
   if (supabaseClient) {
     try {
-      const { data: existingRows } = await supabaseClient.from('usuarios').select('id, matricula, correo');
+      const { data: existingRows } = await supabaseClient.from('usuarios').select('id, matricula, correo, rol');
       if (Array.isArray(existingRows)) {
-        const cloudDup = existingRows.some(
-          (u) =>
-            String(u.matricula || '').trim().toLowerCase() === matLower ||
-            String(u.correo || '').trim().toLowerCase() === emailLower
-        );
+        const cloudDup = existingRows.some((u) => {
+          const rowRole = String(u.rol || '').trim().toLowerCase();
+          return (
+            rowRole === role &&
+            (String(u.matricula || '').trim().toLowerCase() === matLower ||
+              String(u.correo || '').trim().toLowerCase() === emailLower)
+          );
+        });
         if (cloudDup) {
-          return { ok: false, error: 'Ya existe una cuenta registrada con ese número de control/personal o correo.' };
+          return {
+            ok: false,
+            error: `Ya existe una cuenta de ${roleLabel} registrada con ese número de control/personal o correo.`
+          };
         }
       }
     } catch (err) {
@@ -249,6 +298,12 @@ export async function registerNewUser(payload, files, previews, onProgress) {
     if (res.ok) {
       savedInSupabase = true;
     } else if (res.error) {
+      if (res.error.code === '23505' || /duplicate key|unique constraint/i.test(res.error.message || '')) {
+        return {
+          ok: false,
+          error: `Ya existe una cuenta de ${roleLabel} registrada con ese número de control/personal o correo.`
+        };
+      }
       console.warn('Error guardando usuario en Supabase:', res.error.message || res.error);
     }
   }
@@ -380,10 +435,11 @@ export async function saveRecoveredPassword(newPassword, confirmPassword) {
     return res;
   }
 
-  const localUser = getLocalUsers().find((u) => (u.email || '').toLowerCase() === targetEmail);
-  if (localUser) {
-    saveUserToLocalCache({ ...localUser, password: newPassword });
-  }
+  getLocalUsers()
+    .filter((u) => (u.email || '').toLowerCase() === targetEmail)
+    .forEach((localUser) => {
+      saveUserToLocalCache({ ...localUser, password: newPassword });
+    });
 
   activeRecoverySession = null;
   broadcastSync('USERS_CHANGED');
