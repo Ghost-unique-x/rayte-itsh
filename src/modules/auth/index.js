@@ -5,17 +5,15 @@ export {
   logoutUser,
   loginWithCredentials,
   registerNewUser,
-  requestOtpByEmail,
-  verifyOtpAttempt,
-  resetPasswordWithOtp,
+  generateRecoveryFolio,
+  verifyRecoveryFolio,
+  saveRecoveredPassword,
+  clearRecoverySession,
   getAdminSession,
   loginAdminWithCredentials,
   logoutAdminSession
 } from './authService.js';
 
-export {
-  renderLoginView,
-  renderRegisterView,
-  openForgotPasswordModal,
-  openAdminLoginModal
-} from './authViews.js';
+export { renderLoginView } from './login.js';
+export { renderRegisterView } from './register.js';
+export { renderRecoveryView } from './recovery.js';

@@ -1,26 +1,24 @@
 import {
+  clearRecoverySession,
   getAdminSession,
   getCurrentUser,
   logoutAdminSession,
   logoutUser,
-  openAdminLoginModal,
   refreshCurrentUserFromSupabase,
   renderLoginView,
+  renderRecoveryView,
   renderRegisterView
 } from './modules/auth/index.js';
 import {
   destroyAdminMap,
   refreshAdminDashboard,
+  renderAdminLoginView,
   showAdminDashboard
 } from './modules/admin/index.js';
 import {
   renderRoleDashboard,
   resolveTargetView
 } from './modules/roles/index.js';
-import {
-  renderLandingView,
-  stopLandingReviewsAutoPlay
-} from './modules/landing/landingView.js';
 import {
   initLocalStorage,
   subscribeRealtimeSync
@@ -39,35 +37,15 @@ function clearModalsRoot() {
   if (root) root.innerHTML = '';
 }
 
-function getActiveSessionBannerInfo() {
-  const adminSession = getAdminSession();
-  if (adminSession) {
-    return { label: adminSession.title || 'Administrador' };
-  }
-  const user = getCurrentUser();
-  if (user) {
-    return { label: user.name.split(' ')[0] || user.role };
-  }
-  return null;
-}
-
-function openAdminAccessModal() {
-  openAdminLoginModal({
-    onAdminAuthenticated: () => {
-      navigateTo('admin');
-    }
-  });
-}
-
 async function navigateTo(target, options = {}) {
   const container = getViewContainer();
   if (!container) return;
 
-  if (target !== 'landing') {
-    stopLandingReviewsAutoPlay();
-  }
   if (target !== 'admin') {
     destroyAdminMap();
+  }
+  if (target !== 'recovery') {
+    clearRecoverySession();
   }
 
   const adminSession = getAdminSession();
@@ -77,61 +55,72 @@ async function navigateTo(target, options = {}) {
     if (currentUser && !adminSession) {
       currentUser = await refreshCurrentUserFromSupabase();
     }
-    target = resolveTargetView(currentUser, adminSession);
-  }
-
-  if (target === 'landing') {
-    const activeInfo = getActiveSessionBannerInfo();
-    toggleHeaderSessionControls(Boolean(activeInfo));
-    renderLandingView(container, {
-      activeSessionInfo: options.forcePublic ? activeInfo : null,
-      onResumePanel: () => navigateTo('auto'),
-      onShowLogin: () => navigateTo('login'),
-      onShowRegister: () => navigateTo('register'),
-      onOpenAdminLogin: openAdminAccessModal,
-      onResetData: () => navigateTo('landing')
-    });
-    return;
+    const resolved = resolveTargetView(currentUser, adminSession);
+    target = resolved === 'landing' ? 'login' : resolved;
   }
 
   if (target === 'login') {
-    toggleHeaderSessionControls(false);
-    renderLoginView(container, {
-      onBackToLanding: () => navigateTo('landing', { forcePublic: true }),
-      onGoToRegister: () => navigateTo('register'),
-      onLoginSuccess: () => navigateTo('auto'),
-      onOpenAdminLogin: openAdminAccessModal
-    });
+    toggleHeaderSessionControls(Boolean(currentUser || adminSession), currentUser ? currentUser.name.split(' ')[0] : adminSession ? 'Admin' : '');
+    renderLoginView(
+      container,
+      {
+        onGoToRegister: () => navigateTo('register'),
+        onGoToRecovery: () => navigateTo('recovery'),
+        onLoginSuccess: () => navigateTo('auto')
+      },
+      options.prefillIdentifier || ''
+    );
     return;
   }
 
   if (target === 'register') {
     toggleHeaderSessionControls(false);
     renderRegisterView(container, {
-      onBackToLanding: () => navigateTo('landing', { forcePublic: true }),
-      onGoToLogin: () => navigateTo('login'),
+      onBackToLogin: () => navigateTo('login'),
       onRegisterSuccess: () => navigateTo('auto')
+    });
+    return;
+  }
+
+  if (target === 'recovery') {
+    toggleHeaderSessionControls(false);
+    renderRecoveryView(container, {
+      onBackToLogin: () => navigateTo('login'),
+      onRecovered: (identifier) => navigateTo('login', { prefillIdentifier: identifier })
+    });
+    return;
+  }
+
+  if (target === 'admin-login') {
+    if (adminSession) {
+      await navigateTo('admin');
+      return;
+    }
+    toggleHeaderSessionControls(false);
+    renderAdminLoginView(container, {
+      onBack: () => navigateTo(currentUser ? 'auto' : 'login'),
+      onAdminAuthenticated: () => navigateTo('admin')
     });
     return;
   }
 
   if (target === 'admin') {
     if (!adminSession) {
-      openAdminAccessModal();
+      await navigateTo('admin-login');
       return;
     }
-    toggleHeaderSessionControls(true);
+    toggleHeaderSessionControls(true, 'Administrador');
     await showAdminDashboard(container, adminSession, {
-      onGoLanding: () => navigateTo('landing', { forcePublic: true }),
+      onGoPublic: () => navigateTo('login'),
       onLogoutAdmin: () => {
         logoutAdminSession();
         clearModalsRoot();
         showToast('Sesión administrativa cerrada.');
-        navigateTo('landing');
+        navigateTo('login');
       },
       onUnauthorized: (reason) => {
         showToast(reason);
-        navigateTo('landing');
+        navigateTo('login');
       }
     });
     return;
@@ -139,14 +128,14 @@ async function navigateTo(target, options = {}) {
 
   if (target === 'passenger' || target === 'driver') {
     if (!currentUser) {
-      navigateTo('login');
+      await navigateTo('login');
       return;
     }
-    toggleHeaderSessionControls(true);
-    await renderRoleDashboard(container, currentUser, {
+    toggleHeaderSessionControls(true, `${currentUser.name.split(' ')[0]} (${currentUser.role})`);
+    renderRoleDashboard(container, currentUser, {
       onUnauthorized: (reason) => {
         showToast(reason);
-        navigateTo('landing');
+        navigateTo('login');
       }
     });
   }
@@ -159,14 +148,18 @@ function handleGlobalLogout() {
   logoutAdminSession();
   toggleHeaderSessionControls(false);
   showToast('Sesión cerrada.');
-  navigateTo('landing');
+  navigateTo('login');
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   initLocalStorage();
 
   document.getElementById('brand-home-trigger')?.addEventListener('click', () => {
-    navigateTo('landing', { forcePublic: Boolean(getActiveSessionBannerInfo()) });
+    navigateTo('auto');
+  });
+
+  document.getElementById('btn-header-admin')?.addEventListener('click', () => {
+    navigateTo('admin-login');
   });
 
   document.getElementById('btn-header-logout')?.addEventListener('click', handleGlobalLogout);
@@ -174,8 +167,7 @@ document.addEventListener('DOMContentLoaded', () => {
   subscribeRealtimeSync(async (eventType) => {
     if (eventType === 'DATABASE_RESET') {
       clearModalsRoot();
-      navigateTo('landing');
-      showToast('Base de datos local reiniciada.');
+      navigateTo('login');
       return;
     }
 
@@ -185,19 +177,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const user = getCurrentUser();
-    if (!user || !document.getElementById('view-role-dashboard')) return;
-
-    if (eventType === 'RIDE_CANCELLED') {
-      showToast('⚠️ Un viaje ha sido cancelado por el conductor.');
-    } else if (eventType === 'BOOKING_CONFIRMED' && user.role === 'pasajero') {
-      showToast('🎉 ¡Tu lugar ha sido confirmado por el conductor!');
-    } else if (eventType === 'BOOKING_CREATED' && user.role === 'conductor') {
-      showToast('🔔 ¡Nuevo pasajero preconfirmó su lugar en tu Rayte!');
-    }
-
-    const refreshed = await refreshCurrentUserFromSupabase();
-    if (refreshed) {
-      await navigateTo(resolveTargetView(refreshed, null));
+    if (user && document.getElementById('view-role-dashboard')) {
+      const refreshed = await refreshCurrentUserFromSupabase();
+      if (refreshed) {
+        const nextView = resolveTargetView(refreshed, null);
+        navigateTo(nextView === 'landing' ? 'login' : nextView);
+      }
     }
   });
 

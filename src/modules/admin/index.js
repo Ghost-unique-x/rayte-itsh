@@ -1,8 +1,9 @@
 export {
-  fetchAdminDashboardData,
+  measureDatabaseStatus,
+  fetchAdminUsers,
   computeAdminStats,
   filterAdminUsers,
-  changeUserRole,
+  updateUserRecord,
   deleteUserAsAdmin,
   exportUsersToCsv
 } from './adminService.js';
@@ -15,7 +16,5 @@ export {
   setAdminMapLayerMode
 } from './adminMap.js';
 
-export {
-  showAdminDashboard,
-  refreshAdminDashboard
-} from './adminView.js';
+export { renderAdminLoginView } from './adminLogin.js';
+export { showAdminDashboard, refreshAdminDashboard } from './adminView.js';

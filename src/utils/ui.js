@@ -1,5 +1,5 @@
 /**
- * Utilidades de interfaz reutilizables (toast, modales, sanitización HTML y rutas).
+ * Utilidades de interfaz reutilizables (toast, modales, sanitización HTML y header).
  */
 
 let toastTimer = null;
@@ -46,14 +46,22 @@ export function safeImageUrl(path) {
   return encodeURI(path);
 }
 
-export function toggleHeaderSessionControls(isAuthenticated) {
-  const headerActions = document.getElementById('header-actions');
-  if (!headerActions) return;
+export function toggleHeaderSessionControls(isAuthenticated, userLabel = '') {
+  const controls = document.getElementById('header-session-controls');
+  const pill = document.getElementById('header-user-pill');
+  if (!controls) return;
+
   if (isAuthenticated) {
-    headerActions.classList.remove('hidden');
-    headerActions.classList.add('flex');
+    controls.classList.remove('hidden');
+    controls.classList.add('flex');
+    if (pill) {
+      pill.textContent = userLabel;
+      pill.classList.toggle('hidden', !userLabel);
+      if (userLabel) pill.classList.add('sm:inline-flex');
+    }
   } else {
-    headerActions.classList.add('hidden');
-    headerActions.classList.remove('flex');
+    controls.classList.add('hidden');
+    controls.classList.remove('flex');
+    if (pill) pill.textContent = '';
   }
 }

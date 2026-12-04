@@ -1,12 +1,11 @@
 export {
   ROLES,
   PERMISSIONS,
-  PERMISSION_LABELS,
   ROLE_DEFINITIONS,
   getRoleMetadata,
   hasPermission,
-  getVerificationStatus,
-  getAuthorizedVehicleCapacity
+  getAuthorizedVehicleCapacity,
+  getVerificationStatus
 } from './roleConfig.js';
 
 export {
@@ -16,6 +15,7 @@ export {
 } from './roleGuard.js';
 
 export {
-  renderRoleDashboard,
-  renderPermissionsMatrixHtml
-} from './roleViews.js';
+  renderPassengerDashboard,
+  renderDriverDashboard,
+  renderRoleDashboard
+} from './dashboards.js';

@@ -1,39 +1,36 @@
-import { DB_KEYS } from '../../config/constants.js';
+import { MUNICIPALITIES, VEHICLE_CAPACITY } from '../../config/constants.js';
 import {
   broadcastSync,
+  checkSupabaseHealth,
   getLocalUsers,
   normalizeUser,
   removeUserFromLocalCache,
+  safeSupabaseUpdate,
   saveUserToLocalCache,
   supabaseClient
 } from '../../services/supabase.js';
 
-export async function fetchAdminDashboardData() {
+export async function measureDatabaseStatus() {
+  return checkSupabaseHealth();
+}
+
+export async function fetchAdminUsers() {
   let users = [];
-  let ridesCount = 0;
   let source = 'local';
 
   if (supabaseClient) {
     try {
-      const { data: usersData, error: usersErr } = await supabaseClient
+      const { data, error } = await supabaseClient
         .from('usuarios')
         .select('*')
         .order('created_at', { ascending: false });
 
-      if (!usersErr && Array.isArray(usersData)) {
-        users = usersData.map(normalizeUser);
+      if (!error && Array.isArray(data)) {
+        users = data.map(normalizeUser);
         source = 'supabase';
       }
-
-      const { count, error: ridesErr } = await supabaseClient
-        .from('viajes')
-        .select('id', { count: 'exact', head: true });
-
-      if (!ridesErr && typeof count === 'number') {
-        ridesCount = count;
-      }
     } catch (err) {
-      console.warn('Error consultando panel admin en Supabase, usando caché local:', err);
+      console.warn('Error consultando usuarios en Supabase, usando caché local:', err);
     }
   }
 
@@ -41,19 +38,10 @@ export async function fetchAdminDashboardData() {
     users = getLocalUsers();
   }
 
-  if (ridesCount === 0) {
-    try {
-      const localRides = JSON.parse(localStorage.getItem(DB_KEYS.RIDES) || '[]');
-      ridesCount = Array.isArray(localRides) ? localRides.length : 0;
-    } catch {
-      ridesCount = 0;
-    }
-  }
-
-  return { users, ridesCount, source };
+  return { users, source };
 }
 
-export function computeAdminStats(users, ridesCount = 0) {
+export function computeAdminStats(users) {
   const drivers = users.filter((u) => u.role === 'conductor');
   const passengers = users.filter((u) => u.role === 'pasajero');
   const municipalities = new Set(users.map((u) => u.municipality).filter(Boolean));
@@ -62,8 +50,7 @@ export function computeAdminStats(users, ridesCount = 0) {
     totalUsers: users.length,
     driversCount: drivers.length,
     passengersCount: passengers.length,
-    municipalitiesCount: municipalities.size,
-    ridesCount
+    municipalitiesCount: municipalities.size
   };
 }
 
@@ -80,43 +67,65 @@ export function filterAdminUsers(users, roleFilter = 'ALL', query = '') {
       user.name,
       user.matricula,
       user.email,
+      user.career,
       user.municipality,
       user.locality,
-      user.career
+      user.vehicle
     ].some((field) => String(field || '').toLowerCase().includes(cleanQuery));
   });
 }
 
-export async function changeUserRole(user, newRole) {
-  if (!user || !['pasajero', 'conductor'].includes(newRole)) {
-    return { ok: false, error: 'Rol no válido.' };
+export async function updateUserRecord(existingUser, formPayload) {
+  if (!existingUser) return { ok: false, error: 'Usuario no encontrado.' };
+
+  const role = formPayload.role === 'conductor' ? 'conductor' : 'pasajero';
+  const name = (formPayload.name || '').trim();
+  const matricula = (formPayload.matricula || '').trim();
+  const email = (formPayload.email || '').trim();
+  const career = (formPayload.career || '').trim();
+  const municipality = (formPayload.municipality || '').trim();
+  const locality = (formPayload.locality || '').trim();
+  const vehicle = role === 'conductor'
+    ? (Object.prototype.hasOwnProperty.call(VEHICLE_CAPACITY, formPayload.vehicle) ? formPayload.vehicle : 'Sedán')
+    : null;
+
+  if (!name || !matricula || !email || !municipality || !locality) {
+    return { ok: false, error: 'Nombre, número de control/personal, correo, municipio y localidad son obligatorios.' };
   }
 
-  const updatePayload = { rol: newRole };
-  if (newRole === 'conductor' && !user.vehicle) {
-    updatePayload.vehiculo = 'Sedán';
+  if (!MUNICIPALITIES.includes(municipality)) {
+    return { ok: false, error: 'Selecciona un municipio válido.' };
   }
 
-  if (supabaseClient) {
-    try {
-      const { error } = await supabaseClient
-        .from('usuarios')
-        .update(updatePayload)
-        .eq('id', user.id);
+  const fullPatch = {
+    nombre: name,
+    matricula,
+    correo: email,
+    carrera: career,
+    municipio: municipality,
+    localidad: locality,
+    rol: role,
+    vehiculo: vehicle
+  };
 
-      if (error) {
-        console.warn('No se pudo actualizar el rol en Supabase:', error.message);
-      }
-    } catch (err) {
-      console.warn('Excepción actualizando rol en Supabase:', err);
-    }
+  const minimalPatch = {
+    nombre: name,
+    matricula,
+    correo: email,
+    municipio: municipality,
+    localidad: locality,
+    rol: role,
+    vehiculo: vehicle
+  };
+
+  const res = await safeSupabaseUpdate('usuarios', existingUser.id, fullPatch, minimalPatch);
+  if (!res.ok && !res.offline && res.error) {
+    console.warn('Error actualizando usuario en Supabase:', res.error.message || res.error);
   }
 
   saveUserToLocalCache({
-    ...user,
-    rol: newRole,
-    role: newRole,
-    vehiculo: updatePayload.vehiculo || user.vehicle
+    ...existingUser,
+    ...fullPatch
   });
 
   broadcastSync('USERS_CHANGED');
@@ -127,10 +136,8 @@ export async function deleteUserAsAdmin(userId) {
   if (supabaseClient) {
     try {
       await supabaseClient.from('usuarios').delete().eq('id', userId);
-      await supabaseClient.from('viajes').delete().eq('conductor_id', userId);
-      await supabaseClient.from('reservas').delete().eq('pasajero_id', userId);
     } catch (err) {
-      console.warn('Aviso al eliminar usuario en Supabase:', err);
+      console.warn('Error eliminando usuario en Supabase:', err);
     }
   }
 
@@ -142,10 +149,10 @@ export async function deleteUserAsAdmin(userId) {
 export function exportUsersToCsv(users) {
   const headers = [
     'ID',
-    'Matricula',
+    'NumeroControl_Personal',
     'Nombre',
     'Correo',
-    'Carrera',
+    'Carrera_Area',
     'Municipio',
     'Localidad',
     'Rol',

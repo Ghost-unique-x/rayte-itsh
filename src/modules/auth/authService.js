@@ -1,20 +1,23 @@
 import {
+  ADMIN_SESSION_KEY,
   INTERNAL_ADMIN_ACCOUNTS,
+  MUNICIPALITIES,
   SESSION_KEY,
-  ADMIN_SESSION_KEY
+  VEHICLE_CAPACITY
 } from '../../config/constants.js';
 import {
-  supabaseClient,
+  broadcastSync,
   generateUuid,
-  normalizeUser,
   getLocalUsers,
-  saveUserToLocalCache,
+  normalizeUser,
   safeSupabaseInsert,
-  uploadDocumentToStorage,
-  broadcastSync
+  safeSupabaseUpdate,
+  saveUserToLocalCache,
+  supabaseClient,
+  uploadDocumentToStorage
 } from '../../services/supabase.js';
 
-let activeOtpSession = null;
+let activeRecoverySession = null;
 
 function matchesLoginIdentifier(user, queryLower) {
   const mat = (user.matricula || '').trim().toLowerCase();
@@ -30,8 +33,7 @@ function matchesLoginIdentifier(user, queryLower) {
 export function getCurrentUser() {
   const userId = sessionStorage.getItem(SESSION_KEY);
   if (!userId) return null;
-  const users = getLocalUsers();
-  return users.find((u) => u.id === userId) || null;
+  return getLocalUsers().find((u) => u.id === userId) || null;
 }
 
 export async function refreshCurrentUserFromSupabase() {
@@ -49,7 +51,7 @@ export async function refreshCurrentUserFromSupabase() {
       return saveUserToLocalCache(data);
     }
   } catch (err) {
-    console.warn('No se pudo refrescar el perfil desde Supabase:', err);
+    console.warn('No se pudo refrescar perfil desde Supabase:', err);
   }
   return getCurrentUser();
 }
@@ -67,7 +69,7 @@ export function logoutUser() {
 export async function loginWithCredentials(identifier, password) {
   const queryLower = (identifier || '').trim().toLowerCase();
   if (!queryLower || !password) {
-    return { ok: false, error: 'Completa todos los campos obligatorios.' };
+    return { ok: false, error: 'Ingresa tu usuario y contraseña.' };
   }
 
   let matchedUser = null;
@@ -83,21 +85,26 @@ export async function loginWithCredentials(identifier, password) {
         if (found) matchedUser = normalizeUser(found);
       }
     } catch (err) {
-      console.warn('Error consultando Supabase usuarios, usando respaldo local:', err);
+      console.warn('Error consultando usuarios en Supabase, usando respaldo local:', err);
     }
   }
 
   if (!matchedUser) {
-    const localFound = getLocalUsers().find(
-      (user) => matchesLoginIdentifier(user, queryLower) && user.password === password
-    );
-    if (localFound) matchedUser = localFound;
+    matchedUser =
+      getLocalUsers().find((u) => matchesLoginIdentifier(u, queryLower) && u.password === password) || null;
   }
 
   if (!matchedUser) {
     return {
       ok: false,
-      error: 'Credenciales incorrectas. Verifica tu matrícula, correo o nombre y tu contraseña.'
+      error: 'Usuario o contraseña incorrectos. Verifica tu número de control/personal o correo.'
+    };
+  }
+
+  if (matchedUser.role !== 'pasajero' && matchedUser.role !== 'conductor') {
+    return {
+      ok: false,
+      error: 'Las cuentas administrativas deben ingresar desde el botón rojo "Administrador".'
     };
   }
 
@@ -111,61 +118,70 @@ export async function registerNewUser(payload, files, previews, onProgress) {
     role,
     name,
     matricula,
-    email,
-    career,
     municipality,
     locality,
+    email,
+    career,
     password,
-    age,
+    confirmPassword,
     vehicle
   } = payload;
 
-  if (!name || !matricula || !email || !career || !municipality || !locality) {
+  // Regla estricta: prohibido crear rol Administrador en registro público
+  if (role !== 'pasajero' && role !== 'conductor') {
+    return { ok: false, error: 'Solo se permite registrar perfiles de Pasajero o Conductor.' };
+  }
+
+  if (!name || !matricula || !municipality || !locality || !email || !career) {
     return { ok: false, error: 'Completa todos los campos obligatorios.' };
+  }
+
+  if (!MUNICIPALITIES.includes(municipality)) {
+    return { ok: false, error: 'Selecciona un municipio válido de la región.' };
   }
 
   if (!password || password.length < 6) {
     return { ok: false, error: 'La contraseña debe tener al menos 6 caracteres.' };
   }
 
+  if (password !== confirmPassword) {
+    return { ok: false, error: 'Las contraseñas no coinciden.' };
+  }
+
   if (!previews.face || !previews.idcard) {
-    return { ok: false, error: 'Sube tu foto de rostro y tu credencial vigente ITSH.' };
+    return { ok: false, error: 'Sube tu foto de rostro y tu foto de credencial del ITSH.' };
   }
 
   if (role === 'conductor') {
     if (!previews.license) {
-      return { ok: false, error: 'Debes subir tu licencia de conducir vigente.' };
+      return { ok: false, error: 'Para rol Conductor es obligatorio subir la licencia de conducir vigente.' };
     }
-    const parsedAge = parseInt(age, 10);
-    if (Number.isNaN(parsedAge) || parsedAge < 18 || parsedAge > 85) {
-      return { ok: false, error: 'Ingresa una edad válida para conductor (18 a 85 años).' };
+    if (!Object.prototype.hasOwnProperty.call(VEHICLE_CAPACITY, vehicle)) {
+      return { ok: false, error: 'Selecciona un tipo de vehículo válido.' };
     }
   }
 
-  const matriculaLower = matricula.toLowerCase();
-  const emailLower = email.toLowerCase();
+  const matLower = matricula.trim().toLowerCase();
+  const emailLower = email.trim().toLowerCase();
 
   const localDup = getLocalUsers().some(
-    (u) => (u.matricula || '').toLowerCase() === matriculaLower || (u.email || '').toLowerCase() === emailLower
+    (u) => (u.matricula || '').toLowerCase() === matLower || (u.email || '').toLowerCase() === emailLower
   );
   if (localDup) {
-    return { ok: false, error: 'Ya existe una cuenta registrada con esta matrícula o correo electrónico.' };
+    return { ok: false, error: 'Ya existe una cuenta registrada con ese número de control/personal o correo.' };
   }
 
   if (supabaseClient) {
     try {
-      const { data: existingRows } = await supabaseClient
-        .from('usuarios')
-        .select('id, matricula, correo');
-
+      const { data: existingRows } = await supabaseClient.from('usuarios').select('id, matricula, correo');
       if (Array.isArray(existingRows)) {
         const cloudDup = existingRows.some(
           (u) =>
-            String(u.matricula || '').trim().toLowerCase() === matriculaLower ||
+            String(u.matricula || '').trim().toLowerCase() === matLower ||
             String(u.correo || '').trim().toLowerCase() === emailLower
         );
         if (cloudDup) {
-          return { ok: false, error: 'Ya existe una cuenta registrada con esta matrícula o correo electrónico.' };
+          return { ok: false, error: 'Ya existe una cuenta registrada con ese número de control/personal o correo.' };
         }
       }
     } catch (err) {
@@ -174,8 +190,7 @@ export async function registerNewUser(payload, files, previews, onProgress) {
   }
 
   const userId = generateUuid();
-
-  if (onProgress) onProgress('Subiendo documentos de verificación...');
+  if (onProgress) onProgress('Subiendo imágenes a Supabase Storage...');
 
   const [faceUrl, idCardUrl, licenseUrl] = await Promise.all([
     files.face ? uploadDocumentToStorage(files.face, userId, 'rostro') : Promise.resolve(null),
@@ -185,33 +200,34 @@ export async function registerNewUser(payload, files, previews, onProgress) {
       : Promise.resolve(null)
   ]);
 
+  const finalFace = faceUrl || previews.face;
   const finalIdCard = idCardUrl || previews.idcard;
+  const finalLicense = role === 'conductor' ? (licenseUrl || previews.license) : null;
 
-  const newUserRecord = {
+  const fullRecord = {
     id: userId,
-    nombre: name,
-    matricula,
-    correo: email,
+    nombre: name.trim(),
+    matricula: matricula.trim(),
+    correo: email.trim(),
     carrera: career,
     municipio: municipality,
-    localidad: locality,
+    localidad: locality.trim(),
     rol: role,
     password,
     credencial_url: finalIdCard,
-    foto_rostro: faceUrl || previews.face,
+    foto_rostro: finalFace,
     foto_credencial: finalIdCard,
-    edad: role === 'conductor' ? parseInt(age, 10) : null,
     vehiculo: role === 'conductor' ? vehicle : null,
-    foto_licencia: role === 'conductor' ? (licenseUrl || previews.license) : null
+    foto_licencia: finalLicense
   };
 
-  const minimalUserRecord = {
+  const minimalRecord = {
     id: userId,
-    nombre: name,
-    matricula,
-    correo: email,
+    nombre: name.trim(),
+    matricula: matricula.trim(),
+    correo: email.trim(),
     municipio: municipality,
-    localidad: locality,
+    localidad: locality.trim(),
     rol: role,
     password,
     vehiculo: role === 'conductor' ? vehicle : null,
@@ -220,26 +236,35 @@ export async function registerNewUser(payload, files, previews, onProgress) {
 
   let savedInSupabase = false;
   if (supabaseClient) {
-    if (onProgress) onProgress('Guardando cuenta en Supabase...');
-    const res = await safeSupabaseInsert('usuarios', newUserRecord, minimalUserRecord);
+    if (onProgress) onProgress('Guardando usuario en tabla usuarios...');
+    const res = await safeSupabaseInsert('usuarios', fullRecord, minimalRecord);
     if (res.ok) {
       savedInSupabase = true;
     } else if (res.error) {
-      console.warn('Error al registrar usuario en Supabase:', res.error.message || res.error);
+      console.warn('Error guardando usuario en Supabase:', res.error.message || res.error);
     }
   }
 
-  const normalized = saveUserToLocalCache(newUserRecord);
+  const normalized = saveUserToLocalCache(fullRecord);
   setUserSession(normalized.id);
   broadcastSync('USER_REGISTERED');
 
   return { ok: true, user: normalized, savedInSupabase };
 }
 
-export async function requestOtpByEmail(email) {
+function generateRecoveryCode() {
+  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let part = '';
+  for (let i = 0; i < 6; i += 1) {
+    part += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return `RYT-${part}`;
+}
+
+export async function generateRecoveryFolio(email) {
   const cleanEmail = (email || '').trim().toLowerCase();
   if (!cleanEmail) {
-    return { ok: false, error: 'Ingresa tu correo electrónico registrado.' };
+    return { ok: false, error: 'Ingresa tu correo electrónico personal registrado.' };
   }
 
   let matchedUser = null;
@@ -253,7 +278,7 @@ export async function requestOtpByEmail(email) {
 
       if (data) matchedUser = normalizeUser(data);
     } catch (err) {
-      console.warn('Consulta OTP en Supabase falló:', err);
+      console.warn('Error consultando correo en Supabase:', err);
     }
   }
 
@@ -262,112 +287,73 @@ export async function requestOtpByEmail(email) {
   }
 
   if (!matchedUser) {
-    return { ok: false, error: 'No existe una cuenta registrada con ese correo electrónico.' };
+    return { ok: false, error: 'No existe ninguna cuenta registrada con este correo electrónico.' };
   }
 
-  const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-  activeOtpSession = {
+  const folio = generateRecoveryCode();
+  activeRecoverySession = {
     userId: matchedUser.id,
-    userEmail: matchedUser.email,
-    userMatricula: matchedUser.matricula,
-    userName: matchedUser.name,
-    code: otpCode,
-    expiresAt: Date.now() + 10 * 60 * 1000,
-    attempts: 0,
-    maxAttempts: 3,
-    verified: false
+    email: matchedUser.email,
+    matricula: matchedUser.matricula,
+    name: matchedUser.name,
+    folio,
+    verified: false,
+    expiresAt: Date.now() + 15 * 60 * 1000
   };
 
-  return { ok: true, session: { ...activeOtpSession } };
+  return { ok: true, session: { ...activeRecoverySession } };
 }
 
-export function getActiveOtpSession() {
-  return activeOtpSession;
-}
-
-export function clearOtpSession() {
-  activeOtpSession = null;
-}
-
-export function verifyOtpAttempt(enteredCode) {
-  if (!activeOtpSession) {
-    return { ok: false, expired: true, error: 'El código OTP expiró o no es válido.' };
+export function verifyRecoveryFolio(inputFolio) {
+  if (!activeRecoverySession) {
+    return { ok: false, error: 'Primero verifica tu correo para generar un folio.' };
+  }
+  if (Date.now() > activeRecoverySession.expiresAt) {
+    activeRecoverySession = null;
+    return { ok: false, error: 'El folio expiró. Solicita uno nuevo.' };
   }
 
-  if (Date.now() > activeOtpSession.expiresAt) {
-    activeOtpSession = null;
-    return { ok: false, expired: true, error: 'El código OTP ha expirado. Solicita uno nuevo.' };
+  const cleanInput = (inputFolio || '').trim().toUpperCase();
+  if (!cleanInput || cleanInput !== activeRecoverySession.folio) {
+    return { ok: false, error: 'El folio ingresado no concuerda. Verifica e intenta de nuevo.' };
   }
 
-  activeOtpSession.attempts += 1;
-  const cleanCode = (enteredCode || '').trim();
-
-  if (cleanCode !== activeOtpSession.code) {
-    const remaining = activeOtpSession.maxAttempts - activeOtpSession.attempts;
-    if (remaining <= 0) {
-      const attempts = activeOtpSession.attempts;
-      const maxAttempts = activeOtpSession.maxAttempts;
-      activeOtpSession = null;
-      return {
-        ok: false,
-        locked: true,
-        attempts,
-        maxAttempts,
-        error: 'Superaste el límite de 3 intentos fallidos.'
-      };
-    }
-
-    return {
-      ok: false,
-      attempts: activeOtpSession.attempts,
-      maxAttempts: activeOtpSession.maxAttempts,
-      error: `Código incorrecto. Te quedan ${remaining} intentos.`
-    };
-  }
-
-  activeOtpSession.verified = true;
+  activeRecoverySession.verified = true;
   return {
     ok: true,
-    matricula: activeOtpSession.userMatricula,
-    name: activeOtpSession.userName
+    matricula: activeRecoverySession.matricula,
+    name: activeRecoverySession.name
   };
 }
 
-export async function resetPasswordWithOtp(newPassword, confirmPassword) {
-  if (!activeOtpSession || !activeOtpSession.verified) {
-    return { ok: false, error: 'Sesión de recuperación no válida o expirada.' };
+export async function saveRecoveredPassword(newPassword, confirmPassword) {
+  if (!activeRecoverySession || !activeRecoverySession.verified) {
+    return { ok: false, error: 'Debes validar tu folio primero antes de cambiar la contraseña.' };
   }
-
   if (!newPassword || newPassword.length < 6) {
     return { ok: false, error: 'La nueva contraseña debe tener al menos 6 caracteres.' };
   }
-
   if (newPassword !== confirmPassword) {
     return { ok: false, error: 'Las contraseñas no coinciden.' };
   }
 
-  const targetUserId = activeOtpSession.userId;
-  const recoveredMatricula = activeOtpSession.userMatricula;
+  const targetUserId = activeRecoverySession.userId;
+  const recoveredIdentifier = activeRecoverySession.matricula || activeRecoverySession.email;
 
-  if (supabaseClient) {
-    try {
-      await supabaseClient
-        .from('usuarios')
-        .update({ password: newPassword })
-        .eq('id', targetUserId);
-    } catch (err) {
-      console.warn('No se pudo actualizar la contraseña en Supabase:', err);
-    }
+  await safeSupabaseUpdate('usuarios', targetUserId, { password: newPassword }, { password: newPassword });
+
+  const localUser = getLocalUsers().find((u) => u.id === targetUserId);
+  if (localUser) {
+    saveUserToLocalCache({ ...localUser, password: newPassword });
   }
 
-  const localUsers = getLocalUsers();
-  const target = localUsers.find((u) => u.id === targetUserId);
-  if (target) {
-    saveUserToLocalCache({ ...target, password: newPassword });
-  }
+  activeRecoverySession = null;
+  broadcastSync('USERS_CHANGED');
+  return { ok: true, identifier: recoveredIdentifier };
+}
 
-  activeOtpSession = null;
-  return { ok: true, matricula: recoveredMatricula };
+export function clearRecoverySession() {
+  activeRecoverySession = null;
 }
 
 export function getAdminSession() {
@@ -384,17 +370,11 @@ export async function loginAdminWithCredentials(username, password) {
     return { ok: false, error: 'Ingresa usuario y contraseña administrativa.' };
   }
 
-  let matched = INTERNAL_ADMIN_ACCOUNTS.find(
-    (acc) => acc.user === cleanUser && acc.pass === password
-  );
+  let matched = INTERNAL_ADMIN_ACCOUNTS.find((acc) => acc.user === cleanUser && acc.pass === password);
 
   if (!matched && supabaseClient) {
     try {
-      const { data } = await supabaseClient
-        .from('usuarios')
-        .select('*')
-        .eq('rol', 'admin');
-
+      const { data } = await supabaseClient.from('usuarios').select('*').eq('rol', 'admin');
       if (Array.isArray(data)) {
         const dbAdmin = data.find(
           (row) =>
@@ -414,7 +394,7 @@ export async function loginAdminWithCredentials(username, password) {
   }
 
   if (!matched) {
-    return { ok: false, error: 'Acceso denegado: credenciales administrativas no válidas.' };
+    return { ok: false, error: 'Credenciales de administrador inválidas.' };
   }
 
   const adminSession = {

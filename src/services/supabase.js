@@ -40,8 +40,50 @@ export function generateUuid() {
 }
 
 /**
- * Inserta un registro intentando primero el esquema completo; si Supabase devuelve
- * PGRST204 (columna ausente en esquema), reintenta automáticamente con el payload mínimo.
+ * Verifica en vivo la conexión a Supabase y mide la latencia en milisegundos.
+ */
+export async function checkSupabaseHealth() {
+  if (!supabaseClient) {
+    return {
+      connected: false,
+      latencyMs: 0,
+      error: 'Cliente Supabase no inicializado.'
+    };
+  }
+
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+  try {
+    const { error } = await supabaseClient
+      .from('usuarios')
+      .select('id', { count: 'exact', head: true })
+      .limit(1);
+
+    const finishedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const latencyMs = Math.max(1, Math.round(finishedAt - startedAt));
+
+    if (error) {
+      return {
+        connected: false,
+        latencyMs,
+        error: error.message || 'Error consultando tabla usuarios'
+      };
+    }
+
+    return { connected: true, latencyMs };
+  } catch (err) {
+    const finishedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return {
+      connected: false,
+      latencyMs: Math.max(1, Math.round(finishedAt - startedAt)),
+      error: err?.message || 'Error de red'
+    };
+  }
+}
+
+/**
+ * Inserta un registro intentando el esquema completo; si Supabase devuelve
+ * PGRST204 (columna ausente en esquema), reintenta con el payload base.
  */
 export async function safeSupabaseInsert(table, fullRecord, minimalRecord = null) {
   if (!supabaseClient) return { ok: false, offline: true };
@@ -53,6 +95,30 @@ export async function safeSupabaseInsert(table, fullRecord, minimalRecord = null
     if (minimalRecord && (error.code === 'PGRST204' || /column|schema cache/i.test(error.message || ''))) {
       console.warn(`Esquema reducido en "${table}" (${error.message}). Reintentando con campos base...`);
       const retry = await supabaseClient.from(table).insert([minimalRecord]);
+      if (!retry.error) return { ok: true, usedFallbackSchema: true };
+      return { ok: false, error: retry.error };
+    }
+
+    return { ok: false, error };
+  } catch (err) {
+    return { ok: false, error: err };
+  }
+}
+
+/**
+ * Actualiza un registro intentando los campos completos; si Supabase devuelve
+ * PGRST204, reintenta con los campos base compatibles.
+ */
+export async function safeSupabaseUpdate(table, id, fullPatch, minimalPatch = null) {
+  if (!supabaseClient) return { ok: false, offline: true };
+
+  try {
+    const { error } = await supabaseClient.from(table).update(fullPatch).eq('id', id);
+    if (!error) return { ok: true, usedFallbackSchema: false };
+
+    if (minimalPatch && (error.code === 'PGRST204' || /column|schema cache/i.test(error.message || ''))) {
+      console.warn(`Esquema reducido al actualizar "${table}" (${error.message}). Reintentando campos base...`);
+      const retry = await supabaseClient.from(table).update(minimalPatch).eq('id', id);
       if (!retry.error) return { ok: true, usedFallbackSchema: true };
       return { ok: false, error: retry.error };
     }
@@ -76,7 +142,6 @@ export function normalizeUser(raw) {
   const locality = raw.localidad || raw.locality || 'Centro';
   const password = raw.password || raw.contrasena || '';
   const vehicle = raw.vehiculo || raw.vehicle || (role === 'conductor' ? 'Sedán' : null);
-  const age = raw.edad ?? raw.age ?? null;
   const idCardPhoto = raw.foto_credencial || raw.credencial_url || raw.id_card_photo || raw.idCardPhoto || '';
 
   return {
@@ -100,35 +165,23 @@ export function normalizeUser(raw) {
     licensePhoto: raw.foto_licencia || raw.license_photo || raw.licensePhoto || '',
     vehicle,
     vehiculo: vehicle,
-    age,
-    edad: age,
     registeredAt: raw.created_at || raw.registeredAt || new Date().toISOString()
   };
 }
 
 export function initLocalStorage() {
-  Object.values(DB_KEYS).forEach((key) => {
-    if (!localStorage.getItem(key)) {
-      localStorage.setItem(key, JSON.stringify([]));
-    }
-  });
-}
-
-export function getLocalList(dbKey) {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(dbKey) || '[]');
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+  if (!localStorage.getItem(DB_KEYS.USERS)) {
+    localStorage.setItem(DB_KEYS.USERS, JSON.stringify([]));
   }
 }
 
-export function setLocalList(dbKey, items) {
-  localStorage.setItem(dbKey, JSON.stringify(items));
-}
-
 export function getLocalUsers() {
-  return getLocalList(DB_KEYS.USERS).map(normalizeUser).filter(Boolean);
+  try {
+    const parsed = JSON.parse(localStorage.getItem(DB_KEYS.USERS) || '[]');
+    return Array.isArray(parsed) ? parsed.map(normalizeUser).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function saveUserToLocalCache(user) {
@@ -141,21 +194,19 @@ export function saveUserToLocalCache(user) {
   } else {
     users.unshift(normalized);
   }
-  setLocalList(DB_KEYS.USERS, users);
+  localStorage.setItem(DB_KEYS.USERS, JSON.stringify(users));
   return normalized;
 }
 
 export function removeUserFromLocalCache(userId) {
-  setLocalList(
-    DB_KEYS.USERS,
-    getLocalUsers().filter((u) => u.id !== userId)
-  );
+  const filtered = getLocalUsers().filter((u) => u.id !== userId);
+  localStorage.setItem(DB_KEYS.USERS, JSON.stringify(filtered));
 }
 
 export function resetAllLocalData() {
   sessionStorage.removeItem(SESSION_KEY);
   sessionStorage.removeItem(ADMIN_SESSION_KEY);
-  Object.values(DB_KEYS).forEach((key) => setLocalList(key, []));
+  localStorage.setItem(DB_KEYS.USERS, JSON.stringify([]));
   broadcastSync('DATABASE_RESET');
 }
 
@@ -193,7 +244,7 @@ export async function uploadDocumentToStorage(file, userId, fileKind) {
 }
 
 /**
- * Comprime una imagen seleccionada en el navegador a JPEG (máx. 380px de ancho).
+ * Comprime una imagen seleccionada en el navegador a JPEG (máx. 420px de ancho).
  */
 export function compressImageFile(file) {
   return new Promise((resolve, reject) => {
@@ -209,14 +260,14 @@ export function compressImageFile(file) {
       img.onerror = () => reject(new Error('Formato de imagen no válido'));
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const maxWidth = 380;
+        const maxWidth = 420;
         const scale = Math.min(1, maxWidth / img.width);
         canvas.width = Math.round(img.width * scale);
         canvas.height = Math.round(img.height * scale);
 
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.75));
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
       };
       img.src = event.target.result;
     };
@@ -238,7 +289,7 @@ export function subscribeRealtimeSync(onEvent) {
   }
 
   window.addEventListener('storage', (e) => {
-    if (Object.values(DB_KEYS).includes(e.key)) {
+    if (e.key === DB_KEYS.USERS) {
       onEvent('STORAGE_CHANGED');
     }
   });
@@ -247,18 +298,9 @@ export function subscribeRealtimeSync(onEvent) {
 
   try {
     return supabaseClient
-      .channel('rayte_itsh_global_realtime')
+      .channel('rayte_itsh_usuarios_realtime')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'usuarios' }, () => {
         onEvent('USERS_CHANGED');
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'viajes' }, () => {
-        onEvent('RIDE_CHANGED');
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'reservas' }, () => {
-        onEvent('BOOKING_CHANGED');
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'resenas' }, () => {
-        onEvent('REVIEW_ADDED');
       })
       .subscribe();
   } catch (err) {

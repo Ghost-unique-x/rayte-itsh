@@ -25,7 +25,7 @@ body {
   margin-right: auto;
 }
 
-/* Transiciones discretas */
+/* Transiciones sutiles */
 .view-fade {
   animation: viewFadeIn 180ms ease-out;
 }
@@ -41,19 +41,7 @@ body {
   }
 }
 
-.review-fade-active {
-  opacity: 1;
-  transform: translateY(0);
-  transition: opacity 200ms ease, transform 200ms ease;
-}
-
-.review-fade-hidden {
-  opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 150ms ease, transform 150ms ease;
-}
-
-/* Barra de desplazamiento limpia */
+/* Barra de desplazamiento discreta */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -72,25 +60,7 @@ body {
   background: #94a3b8;
 }
 
-/* Centrado del código QR generado por qrcode.js */
-#qrcode-container img,
-#qrcode-container canvas {
-  margin: 0 auto;
-  display: block;
-}
-
-/* Visor del escáner QR html5-qrcode */
-#qr-reader {
-  border: none !important;
-}
-
-#qr-reader video {
-  width: 100% !important;
-  border-radius: 0.75rem;
-  object-fit: cover;
-}
-
-/* Ajustes Leaflet para el panel administrativo */
+/* Ajustes Leaflet para mapa de calor administrativo */
 .custom-map-pin {
   background: transparent !important;
   border: none !important;
