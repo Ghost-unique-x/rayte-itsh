@@ -14,6 +14,7 @@ import {
 let activePassengerUser = null;
 let selectedDirectionFilter = 'ALL';
 let selectedDestFilter = 'ALL';
+let activePassengerTab = 'available'; // 'available' | 'my-rayte'
 
 function renderStarsInline(rating) {
   const rounded = Math.round(Number(rating) || 0);
@@ -312,84 +313,59 @@ function openRidePreviewModal(ride, user, onBooked) {
   });
 }
 
+function switchPassengerTab(tabName) {
+  activePassengerTab = tabName === 'my-rayte' ? 'my-rayte' : 'available';
+  const btnAvail = document.getElementById('tab-btn-available');
+  const btnMy = document.getElementById('tab-btn-my-rayte');
+  const panelAvail = document.getElementById('pax-panel-available');
+  const panelMy = document.getElementById('pax-panel-my-rayte');
+
+  const activeCls =
+    'tab-pax-btn flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-accent text-white transition-colors';
+  const idleCls =
+    'tab-pax-btn flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 transition-colors';
+
+  if (btnAvail) btnAvail.className = activePassengerTab === 'available' ? activeCls : idleCls;
+  if (btnMy) btnMy.className = activePassengerTab === 'my-rayte' ? activeCls : idleCls;
+
+  panelAvail?.classList.toggle('hidden', activePassengerTab !== 'available');
+  panelMy?.classList.toggle('hidden', activePassengerTab !== 'my-rayte');
+}
+
 function renderPassengerDynamicAreas() {
-  const alertsRoot = document.getElementById('passenger-bookings-area');
+  const cancelledTopRoot = document.getElementById('passenger-cancelled-banner');
+  const myRayteRoot = document.getElementById('pax-panel-my-rayte');
   const ridesRoot = document.getElementById('passenger-rides-grid');
-  if (!alertsRoot || !ridesRoot || !activePassengerUser) return;
+  const availBadge = document.getElementById('tab-count-available');
+  const myBadge = document.getElementById('tab-count-my-rayte');
+  if (!myRayteRoot || !ridesRoot || !activePassengerUser) return;
 
   const allRides = getLocalRides();
+  const ridesById = new Map(allRides.map((r) => [r.id, r]));
   const allBookings = getLocalBookings().filter((b) => b.passengerId === activePassengerUser.id);
 
-  // Avisos de viajes cancelados + pases activos
   const cancelledNotices = allBookings.filter((b) => b.status === 'cancelado' && !b.dismissedNotice);
   const activeBookings = allBookings.filter((b) => b.status !== 'cancelado');
 
-  let bookingsHtml = '';
-
-  cancelledNotices.forEach((b) => {
-    bookingsHtml += `
-      <div class="bg-red-50 border border-red-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="space-y-1">
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-extrabold uppercase text-red-700">⚠ Viaje cancelado por el conductor</span>
-            <span class="font-mono text-[11px] text-red-600 line-through">${escapeHtml(b.folio)}</span>
+  // Alerta superior no invasiva solo si hay cancelación reciente mientras está en otra pestaña
+  if (cancelledTopRoot) {
+    cancelledTopRoot.innerHTML =
+      cancelledNotices.length > 0 && activePassengerTab === 'available'
+        ? `
+          <div class="bg-red-50 border border-red-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <p class="text-xs font-semibold text-red-700">
+              ⚠ Tienes ${cancelledNotices.length === 1 ? 'un viaje cancelado por el conductor' : `${cancelledNotices.length} viajes cancelados por el conductor`}. Consulta la pestaña <strong>Mi Rayte</strong>.
+            </p>
+            <button type="button" id="btn-jump-my-rayte"
+              class="self-start sm:self-auto px-3 py-1.5 rounded-xl bg-white border border-red-300 text-red-700 hover:bg-red-100 text-xs font-bold transition-colors">
+              Ir a Mi Rayte
+            </button>
           </div>
-          <p class="text-xs text-red-700">
-            El viaje con destino a <strong>${escapeHtml(b.destination)}</strong> (${escapeHtml(b.departureTime)}) fue cancelado. El código QR de abordaje ha sido deshabilitado.
-          </p>
-        </div>
-        <div class="flex items-center gap-2 flex-shrink-0">
-          <button type="button" disabled
-            class="px-3 py-2 rounded-xl bg-red-100 text-red-400 border border-red-200 text-xs font-bold cursor-not-allowed">
-            QR deshabilitado
-          </button>
-          <button type="button" data-dismiss-booking="${escapeHtml(b.id)}"
-            class="btn-dismiss-cancelled px-3 py-2 rounded-xl bg-white border border-red-300 text-red-700 hover:bg-red-100 text-xs font-bold">
-            Entendido
-          </button>
-        </div>
-      </div>
-    `;
-  });
-
-  if (activeBookings.length > 0) {
-    bookingsHtml += `
-      <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
-        <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
-          <h3 class="text-sm font-bold text-slate-900">Tus reservas vigentes</h3>
-          <span class="text-[11px] font-semibold text-accent">${activeBookings.length} ${activeBookings.length === 1 ? 'pase activo' : 'pases activos'}</span>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          ${activeBookings.map((b) => `
-            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-3">
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <span class="text-[10px] font-bold uppercase text-slate-500">${escapeHtml(b.direction)}</span>
-                  <h4 class="text-sm font-extrabold text-slate-900">${escapeHtml(b.destination)} • ${escapeHtml(b.departureTime)}</h4>
-                  <p class="font-mono text-xs font-bold text-accent mt-0.5">${escapeHtml(b.folio)}</p>
-                </div>
-                <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 ${
-                  b.used
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-700 border border-amber-200'
-                }">
-                  ${b.used ? 'Confirmado' : 'Pendiente de confirmación'}
-                </span>
-              </div>
-              <button type="button" data-open-qr="${escapeHtml(b.id)}"
-                class="btn-open-boarding-qr w-full py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-bold transition-colors">
-                Ver mi código QR de abordaje
-              </button>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-    `;
+        `
+        : '';
   }
 
-  alertsRoot.innerHTML = bookingsHtml;
-
-  // Listado limpio únicamente de viajes disponibles
+  // Listado limpio únicamente de viajes disponibles (Pestaña 1: Raytes Disponibles)
   const availableRides = allRides.filter((r) => {
     if (r.status !== 'activo' || r.availableSeats <= 0) return false;
     if (selectedDirectionFilter !== 'ALL' && r.direction !== selectedDirectionFilter) return false;
@@ -400,9 +376,12 @@ function renderPassengerDynamicAreas() {
     return true;
   });
 
+  if (availBadge) availBadge.textContent = String(availableRides.length);
+  if (myBadge) myBadge.textContent = String(activeBookings.length);
+
   if (availableRides.length === 0) {
     ridesRoot.innerHTML = `
-      <div class="col-span-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-1.5">
+      <div class="col-span-full panel-minimal-texture border border-slate-200 rounded-2xl p-8 text-center space-y-1.5">
         <p class="text-sm font-bold text-slate-700">No hay viajes disponibles con ese filtro</p>
         <p class="text-xs text-slate-500">En cuanto un conductor publique un viaje, aparecerá aquí automáticamente.</p>
       </div>
@@ -468,14 +447,148 @@ function renderPassengerDynamicAreas() {
     }).join('');
   }
 
-  alertsRoot.querySelectorAll('.btn-dismiss-cancelled').forEach((btn) => {
+  // Pestaña 2: Mi Rayte (pase aceptado/preconfirmado con QR y alertas de cancelación)
+  let myRayteHtml = '';
+
+  cancelledNotices.forEach((b) => {
+    myRayteHtml += `
+      <div class="bg-red-50 border border-red-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-extrabold uppercase text-red-700">⚠ Viaje cancelado por el conductor</span>
+            <span class="font-mono text-[11px] text-red-600 line-through">${escapeHtml(b.folio)}</span>
+          </div>
+          <p class="text-xs text-red-700">
+            El viaje con destino a <strong>${escapeHtml(b.destination)}</strong> (${escapeHtml(b.departureTime)}) fue cancelado. El código QR de abordaje ha sido deshabilitado.
+          </p>
+        </div>
+        <div class="flex items-center gap-2 flex-shrink-0">
+          <button type="button" disabled
+            class="px-3 py-2 rounded-xl bg-red-100 text-red-400 border border-red-200 text-xs font-bold cursor-not-allowed">
+            QR deshabilitado
+          </button>
+          <button type="button" data-dismiss-booking="${escapeHtml(b.id)}"
+            class="btn-dismiss-cancelled px-3 py-2 rounded-xl bg-white border border-red-300 text-red-700 hover:bg-red-100 text-xs font-bold">
+            Entendido
+          </button>
+        </div>
+      </div>
+    `;
+  });
+
+  if (activeBookings.length > 0) {
+    myRayteHtml += `
+      <div class="panel-minimal-texture border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div>
+            <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Mi Rayte confirmado</h3>
+            <p class="text-xs text-slate-500">Presenta tu código QR al abordar el vehículo</p>
+          </div>
+          <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-blue-50 text-accent border border-blue-200">
+            ${activeBookings.length} ${activeBookings.length === 1 ? 'pase activo' : 'pases activos'}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          ${activeBookings.map((b) => {
+            const linkedRide = ridesById.get(b.rideId) || null;
+            return `
+              <div class="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between gap-4">
+                <div class="space-y-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">${escapeHtml(b.direction)}</span>
+                      <h4 class="text-base font-extrabold text-slate-900 mt-0.5">
+                        ${linkedRide ? `${escapeHtml(linkedRide.origen)} → ${escapeHtml(linkedRide.destino)}` : escapeHtml(b.destination)}
+                      </h4>
+                    </div>
+                    <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 ${
+                      b.used
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border border-amber-200'
+                    }">
+                      ${b.used ? 'Confirmado' : 'Pendiente de confirmación'}
+                    </span>
+                  </div>
+
+                  <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5 text-xs">
+                    <div class="flex justify-between gap-2">
+                      <span class="text-slate-500">Folio</span>
+                      <strong class="font-mono text-accent">${escapeHtml(b.folio)}</strong>
+                    </div>
+                    <div class="flex justify-between gap-2">
+                      <span class="text-slate-500">Salida</span>
+                      <strong class="text-slate-900">${escapeHtml(b.departureTime)}</strong>
+                    </div>
+                    ${
+                      linkedRide
+                        ? `<div class="flex justify-between gap-2">
+                            <span class="text-slate-500">Punto de encuentro</span>
+                            <strong class="text-slate-800 text-right">${escapeHtml(linkedRide.meetingPoint)}</strong>
+                          </div>
+                          <div class="flex justify-between gap-2">
+                            <span class="text-slate-500">Conductor</span>
+                            <strong class="text-slate-800 text-right">${escapeHtml(linkedRide.driverName.split(' ')[0])} • ${escapeHtml(linkedRide.vehicle)}</strong>
+                          </div>`
+                        : ''
+                    }
+                    <div class="flex justify-between gap-2">
+                      <span class="text-slate-500">Cooperación</span>
+                      <strong class="text-slate-900">$${escapeHtml(b.cooperation)} MXN</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <button type="button" data-open-qr="${escapeHtml(b.id)}"
+                  class="btn-open-boarding-qr w-full py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs sm:text-sm font-bold transition-colors">
+                  Ver mi código QR de abordaje
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  } else if (cancelledNotices.length === 0) {
+    myRayteHtml = `
+      <div class="panel-minimal-texture border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+        <div class="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200 text-lg">
+          🎫
+        </div>
+        <div class="space-y-1">
+          <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Aún no tienes un Rayte preconfirmado</h3>
+          <p class="text-xs text-slate-500 max-w-md mx-auto">
+            Explora la pestaña de viajes disponibles, elige una ruta hacia o desde el ITSH y presiona <strong>¡Rayte!</strong> para generar tu pase QR aquí.
+          </p>
+        </div>
+        <button type="button" id="btn-empty-to-available"
+          class="px-5 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-bold transition-colors">
+          Ver Raytes Disponibles
+        </button>
+      </div>
+    `;
+  }
+
+  myRayteRoot.innerHTML = myRayteHtml;
+
+  document.getElementById('btn-jump-my-rayte')?.addEventListener('click', () => {
+    switchPassengerTab('my-rayte');
+    renderPassengerDynamicAreas();
+  });
+
+  document.getElementById('btn-empty-to-available')?.addEventListener('click', () => {
+    switchPassengerTab('available');
+    renderPassengerDynamicAreas();
+  });
+
+  myRayteRoot.querySelectorAll('.btn-dismiss-cancelled').forEach((btn) => {
     btn.addEventListener('click', () => {
       dismissCancelledBookingNotice(btn.getAttribute('data-dismiss-booking'));
       renderPassengerDynamicAreas();
     });
   });
 
-  alertsRoot.querySelectorAll('.btn-open-boarding-qr').forEach((btn) => {
+  myRayteRoot.querySelectorAll('.btn-open-boarding-qr').forEach((btn) => {
     btn.addEventListener('click', () => {
       const booking = getLocalBookings().find((b) => b.id === btn.getAttribute('data-open-qr'));
       if (booking) openBoardingQrModal(booking);
@@ -487,7 +600,9 @@ function renderPassengerDynamicAreas() {
       const ride = getLocalRides().find((r) => r.id === btn.getAttribute('data-select-ride'));
       if (ride) {
         openRidePreviewModal(ride, activePassengerUser, async (booking) => {
+          activePassengerTab = 'my-rayte';
           await syncOperationalStateFromCloud();
+          switchPassengerTab('my-rayte');
           renderPassengerDynamicAreas();
           openBoardingQrModal(booking);
         });
@@ -532,39 +647,70 @@ export async function mountPassengerRidesSection(containerEl, user) {
   activePassengerUser = user;
   selectedDirectionFilter = 'ALL';
   selectedDestFilter = 'ALL';
+  activePassengerTab = 'available';
 
   containerEl.innerHTML = `
     <div class="space-y-4">
-      <div id="passenger-bookings-area" class="space-y-3"></div>
+      <div id="passenger-cancelled-banner" class="space-y-2"></div>
 
-      <!-- Barra de filtros limpios -->
-      <div class="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Viajes disponibles</h3>
-          <p class="text-xs text-slate-500">Elige un viaje hacia o desde el ITSH para apartar tu lugar</p>
+      <!-- Barra de 2 pestañas para Pasajero -->
+      <nav aria-label="Navegación de Pasajero"
+        class="bg-white border border-slate-200 rounded-2xl p-1.5 grid grid-cols-2 gap-1.5">
+        <button type="button" id="tab-btn-available"
+          class="tab-pax-btn flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-accent text-white transition-colors">
+          <span>Raytes Disponibles</span>
+          <span id="tab-count-available" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/20">0</span>
+        </button>
+        <button type="button" id="tab-btn-my-rayte"
+          class="tab-pax-btn flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 transition-colors">
+          <span>Mi Rayte</span>
+          <span id="tab-count-my-rayte" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700">0</span>
+        </button>
+      </nav>
+
+      <!-- Pestaña 1: Raytes Disponibles -->
+      <div id="pax-panel-available" class="space-y-4">
+        <div class="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Raytes Disponibles</h3>
+            <p class="text-xs text-slate-500">Elige un viaje hacia o desde el ITSH para apartar tu lugar</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="pax-filter-direction"
+              class="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-accent">
+              <option value="ALL">Todos los sentidos</option>
+              <option value="Hacia el ITSH">Hacia el ITSH</option>
+              <option value="Desde el ITSH">Desde el ITSH</option>
+            </select>
+            <select id="pax-filter-municipality"
+              class="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-accent">
+              <option value="ALL">Todos los municipios</option>
+              ${RIDE_DESTINATIONS.map((d) => `<option value="${escapeHtml(d.municipality)}">${escapeHtml(d.municipality)}</option>`).join('')}
+            </select>
+          </div>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <select id="pax-filter-direction"
-            class="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-accent">
-            <option value="ALL">Todos los sentidos</option>
-            <option value="Hacia el ITSH">Hacia el ITSH</option>
-            <option value="Desde el ITSH">Desde el ITSH</option>
-          </select>
-          <select id="pax-filter-municipality"
-            class="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-accent">
-            <option value="ALL">Todos los municipios</option>
-            ${RIDE_DESTINATIONS.map((d) => `<option value="${escapeHtml(d.municipality)}">${escapeHtml(d.municipality)}</option>`).join('')}
-          </select>
+
+        <div id="passenger-rides-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="col-span-full panel-minimal-texture border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
+            Cargando viajes disponibles...
+          </div>
         </div>
       </div>
 
-      <div id="passenger-rides-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <div class="col-span-full bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
-          Cargando viajes disponibles...
-        </div>
-      </div>
+      <!-- Pestaña 2: Mi Rayte -->
+      <div id="pax-panel-my-rayte" class="hidden space-y-4"></div>
     </div>
   `;
+
+  document.getElementById('tab-btn-available')?.addEventListener('click', () => {
+    switchPassengerTab('available');
+    renderPassengerDynamicAreas();
+  });
+
+  document.getElementById('tab-btn-my-rayte')?.addEventListener('click', () => {
+    switchPassengerTab('my-rayte');
+    renderPassengerDynamicAreas();
+  });
 
   document.getElementById('pax-filter-direction')?.addEventListener('change', (e) => {
     selectedDirectionFilter = e.target.value || 'ALL';
@@ -576,6 +722,7 @@ export async function mountPassengerRidesSection(containerEl, user) {
     renderPassengerDynamicAreas();
   });
 
+  switchPassengerTab(activePassengerTab);
   await syncOperationalStateFromCloud();
   renderPassengerDynamicAreas();
 }

@@ -439,7 +439,7 @@ export async function showAdminDashboard(container, adminSession, callbacks = {}
       </aside>
 
       <!-- Área principal de trabajo -->
-      <div class="flex-1 p-4 sm:p-6 space-y-5 bg-slate-50 min-w-0">
+      <div class="flex-1 p-4 sm:p-6 space-y-5 surface-minimal-texture min-w-0">
         <!-- Sección 1: Estatus de la base de datos y Contadores -->
         <div id="admin-sec-overview" class="space-y-4">
           <div class="bg-white p-5 rounded-2xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

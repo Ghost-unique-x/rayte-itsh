@@ -60,7 +60,7 @@ export function renderAuthSplitLayout(container, {
         </aside>
 
         <!-- Columna derecha: Formulario operativo -->
-        <div class="lg:col-span-7 p-5 sm:p-8 bg-white">
+        <div class="lg:col-span-7 p-5 sm:p-8 panel-minimal-texture">
           ${formHtml}
         </div>
       </div>
