@@ -85,9 +85,14 @@ export async function updateUserRecord(existingUser, formPayload) {
   const career = (formPayload.career || '').trim();
   const municipality = (formPayload.municipality || '').trim();
   const locality = (formPayload.locality || '').trim();
+  const parsedAge = formPayload.age !== '' && formPayload.age !== null && formPayload.age !== undefined
+    ? Number(formPayload.age)
+    : null;
+  const age = parsedAge !== null && !Number.isNaN(parsedAge) ? parsedAge : null;
   const vehicle = role === 'conductor'
     ? (Object.prototype.hasOwnProperty.call(VEHICLE_CAPACITY, formPayload.vehicle) ? formPayload.vehicle : 'Sedán')
     : null;
+  const maxSeats = role === 'conductor' ? (VEHICLE_CAPACITY[vehicle] || 4) : 4;
 
   if (!name || !matricula || !email || !municipality || !locality) {
     return { ok: false, error: 'Nombre, número de control/personal, correo, municipio y localidad son obligatorios.' };
@@ -97,25 +102,22 @@ export async function updateUserRecord(existingUser, formPayload) {
     return { ok: false, error: 'Selecciona un municipio válido.' };
   }
 
-  const fullPatch = {
-    nombre: name,
-    matricula,
-    correo: email,
-    carrera: career,
-    municipio: municipality,
-    localidad: locality,
-    rol: role,
-    vehiculo: vehicle
-  };
-
   const minimalPatch = {
     nombre: name,
     matricula,
     correo: email,
+    area_academica: career,
     municipio: municipality,
     localidad: locality,
     rol: role,
-    vehiculo: vehicle
+    vehiculo: vehicle,
+    asientos_max: maxSeats
+  };
+
+  const fullPatch = {
+    ...minimalPatch,
+    carrera: career,
+    edad: role === 'conductor' ? age : null
   };
 
   const res = await safeSupabaseUpdate('usuarios', existingUser.id, fullPatch, minimalPatch);

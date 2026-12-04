@@ -1,4 +1,5 @@
 import { CAREERS, MUNICIPALITIES, VEHICLE_CAPACITY } from '../../config/constants.js';
+import { resolveUserStoragePhotos } from '../../services/supabase.js';
 import { escapeHtml, mountModal, safeImageUrl, showToast } from '../../utils/ui.js';
 import { PERMISSIONS, ROLES, getVerificationStatus, requirePermission, requireRole } from '../roles/index.js';
 import {
@@ -24,8 +25,9 @@ let currentRoleFilter = 'ALL';
 let currentSection = 'overview'; // 'overview' | 'users' | 'heatmap'
 let currentMapMode = 'both';
 
-function openUserPhotosModal(user) {
-  const verification = getVerificationStatus(user);
+async function openUserPhotosModal(user) {
+  const hydratedUser = await resolveUserStoragePhotos(user);
+  const verification = getVerificationStatus(hydratedUser);
 
   const modal = mountModal(
     'modal-admin-photos',
@@ -34,8 +36,11 @@ function openUserPhotosModal(user) {
       <div class="bg-white w-full max-w-3xl rounded-2xl overflow-hidden border border-slate-200 shadow-xl max-h-[90vh] flex flex-col">
         <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
-            <h4 class="text-sm sm:text-base font-bold text-slate-900">Documentos de ${escapeHtml(user.name)}</h4>
-            <p class="text-xs text-slate-500">Control/Personal: ${escapeHtml(user.matricula)} • Rol: ${escapeHtml(user.role)}</p>
+            <h4 class="text-sm sm:text-base font-bold text-slate-900">Documentos de ${escapeHtml(hydratedUser.name)}</h4>
+            <p class="text-xs text-slate-500">
+              Control/Personal: ${escapeHtml(hydratedUser.matricula)} • Rol: ${escapeHtml(hydratedUser.role)}
+              ${hydratedUser.age ? ` • Edad: ${escapeHtml(hydratedUser.age)} años` : ''}
+            </p>
           </div>
           <button type="button" id="btn-close-admin-photos"
             class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">
@@ -148,14 +153,21 @@ function openEditUserModal(user, onSaved) {
                 <option value="conductor" ${user.role === 'conductor' ? 'selected' : ''}>Conductor</option>
               </select>
             </div>
-            <div id="edit-vehicle-wrap" class="${user.role === 'conductor' ? '' : 'hidden'}">
-              <label for="edit-vehicle" class="block text-xs font-semibold text-slate-700 mb-1">Vehículo</label>
-              <select id="edit-vehicle"
-                class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent">
-                ${Object.entries(VEHICLE_CAPACITY).map(([v, cap]) => `
-                  <option value="${escapeHtml(v)}" ${user.vehicle === v ? 'selected' : ''}>${escapeHtml(v)} (${cap} máx.)</option>
-                `).join('')}
-              </select>
+            <div id="edit-vehicle-wrap" class="${user.role === 'conductor' ? 'space-y-2' : 'hidden space-y-2'}">
+              <div>
+                <label for="edit-vehicle" class="block text-xs font-semibold text-slate-700 mb-1">Vehículo</label>
+                <select id="edit-vehicle"
+                  class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent">
+                  ${Object.entries(VEHICLE_CAPACITY).map(([v, cap]) => `
+                    <option value="${escapeHtml(v)}" ${user.vehicle === v ? 'selected' : ''}>${escapeHtml(v)} (${cap} máx.)</option>
+                  `).join('')}
+                </select>
+              </div>
+              <div>
+                <label for="edit-age" class="block text-xs font-semibold text-slate-700 mb-1">Edad (años)</label>
+                <input type="number" id="edit-age" min="18" max="85" value="${escapeHtml(user.age ?? '')}"
+                  class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent" />
+              </div>
             </div>
           </div>
 
@@ -201,7 +213,8 @@ function openEditUserModal(user, onSaved) {
       municipality: document.getElementById('edit-municipality')?.value || '',
       locality: document.getElementById('edit-locality')?.value || '',
       role: document.getElementById('edit-role')?.value || 'pasajero',
-      vehicle: document.getElementById('edit-vehicle')?.value || 'Sedán'
+      vehicle: document.getElementById('edit-vehicle')?.value || 'Sedán',
+      age: document.getElementById('edit-age')?.value || ''
     });
 
     if (saveBtn) {

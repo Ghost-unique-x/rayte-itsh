@@ -2,31 +2,48 @@ import { escapeHtml, showToast } from '../../utils/ui.js';
 import { renderAuthSplitLayout } from './authLayout.js';
 import {
   clearRecoverySession,
-  generateRecoveryFolio,
   saveRecoveredPassword,
-  verifyRecoveryFolio
+  startEmailOtpRecovery,
+  verifyRecoveryOtpCode
 } from './authService.js';
+
+let otpCountdownInterval = null;
+
+export function stopOtpCountdown() {
+  if (otpCountdownInterval) {
+    clearInterval(otpCountdownInterval);
+    otpCountdownInterval = null;
+  }
+}
+
+function formatCountdown(msRemaining) {
+  const totalSec = Math.max(0, Math.floor(msRemaining / 1000));
+  const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const secs = String(totalSec % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
 
 export function renderRecoveryView(container, callbacks = {}) {
   const { onBackToLogin, onRecovered } = callbacks;
+  stopOtpCountdown();
   clearRecoverySession();
 
   renderAuthSplitLayout(container, {
     sectionId: 'view-recovery',
-    panelTag: 'Recuperación de Contraseña',
-    panelTitle: 'Restablece tu acceso por folio',
-    panelDescription: 'Verifica tu correo electrónico registrado para generar un folio único y desbloquear el cambio de contraseña en este mismo módulo.',
+    panelTag: 'Recuperación OTP',
+    panelTitle: 'Recupera tu usuario o contraseña',
+    panelDescription: 'Verifica tu correo electrónico registrado para generar un código OTP de 6 dígitos con vigencia de 10 minutos y un máximo de 3 intentos.',
     highlights: [
-      'Paso 1: Verificación de correo registrado en Supabase',
-      'Paso 2: Validación de folio único de recuperación',
-      'Actualización directa de contraseña al guardar'
+      'Paso 1: Verificación de correo personal registrado',
+      'Paso 2: Código OTP temporal (6 dígitos • 10 min • 3 intentos)',
+      'Paso 3: Muestra tu matrícula y actualiza tu contraseña'
     ],
     formHtml: `
       <div class="space-y-5">
         <div class="flex items-center justify-between border-b border-slate-200 pb-3">
           <div>
-            <h3 class="text-lg font-extrabold text-slate-900">¿Olvidaste tu contraseña?</h3>
-            <p class="text-xs text-slate-500">Sigue los 2 pasos para actualizar tu clave</p>
+            <h3 class="text-lg font-extrabold text-slate-900">¿Olvidaste tu usuario o contraseña?</h3>
+            <p class="text-xs text-slate-500">Validación en 3 pasos mediante código OTP</p>
           </div>
           <button type="button" id="btn-recovery-back"
             class="text-xs font-semibold text-slate-600 hover:text-accent">
@@ -34,55 +51,95 @@ export function renderRecoveryView(container, callbacks = {}) {
           </button>
         </div>
 
-        <!-- PASO 1: Correo electrónico registrado -->
+        <!-- Indicador de pasos -->
+        <div class="grid grid-cols-3 gap-2 text-[11px] font-bold text-center">
+          <div id="otp-pill-1" class="px-2 py-1.5 rounded-lg bg-blue-50 text-accent border border-blue-200">1. Correo</div>
+          <div id="otp-pill-2" class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-500 border border-slate-200">2. Código OTP</div>
+          <div id="otp-pill-3" class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-500 border border-slate-200">3. Nueva clave</div>
+        </div>
+
+        <!-- PASO 1: Solicitar correo electrónico registrado -->
         <div id="recovery-step-1" class="space-y-3.5">
           <div>
             <label for="rec-email" class="block text-xs font-semibold text-slate-700 mb-1">
-              Paso 1: Correo electrónico personal registrado *
+              Correo electrónico personal registrado *
             </label>
             <input type="email" id="rec-email" required placeholder="Ej. correo@gmail.com"
               class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent" />
           </div>
           <div id="rec-error-step1" class="hidden bg-red-50 border border-red-200 text-red-700 text-xs font-medium p-3 rounded-xl"></div>
-          <button type="button" id="btn-generate-folio"
+          <button type="button" id="btn-send-otp"
             class="w-full py-3 rounded-xl bg-accent hover:bg-accent-hover text-white font-bold text-sm transition-colors">
-            Verificar correo y generar folio
+            Generar código OTP de 6 dígitos
           </button>
         </div>
 
-        <!-- PASO 2: Validar folio y liberar campos de nueva contraseña -->
+        <!-- PASO 2: Validar OTP de 6 dígitos (10 min / 3 intentos) -->
         <div id="recovery-step-2" class="hidden space-y-4">
-          <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1 text-center">
-            <span class="text-[10px] uppercase font-bold text-slate-500">Folio generado para tu cuenta</span>
-            <p id="rec-folio-preview" class="font-mono text-lg font-extrabold text-accent tracking-wider"></p>
-            <p id="rec-account-meta" class="text-[11px] text-slate-500"></p>
+          <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1.5">
+            <div class="flex items-center justify-between text-[11px] text-slate-500">
+              <span class="font-bold uppercase tracking-wider">Código OTP temporal</span>
+              <span>Vigencia restante: <strong id="otp-countdown" class="font-mono text-slate-900">10:00</strong></span>
+            </div>
+            <p id="rec-otp-preview" class="font-mono text-2xl font-extrabold text-accent tracking-[0.25em] text-center py-1"></p>
+            <p id="rec-account-meta" class="text-[11px] text-slate-500 text-center"></p>
           </div>
 
-          <div id="rec-folio-box" class="space-y-2.5">
-            <label for="rec-folio-input" class="block text-xs font-semibold text-slate-700">
-              Paso 2: Ingresa el folio generado *
-            </label>
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between">
+              <label for="rec-otp-input" class="block text-xs font-semibold text-slate-700">
+                Ingresa los 6 dígitos del código OTP *
+              </label>
+              <span id="otp-attempts-label" class="text-[11px] font-semibold text-slate-500">
+                Intentos disponibles: 3 de 3
+              </span>
+            </div>
+
             <div class="flex gap-2">
-              <input type="text" id="rec-folio-input" placeholder="RYT-XXXXXX"
-                class="flex-1 px-3.5 py-2.5 text-sm font-mono uppercase bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent" />
-              <button type="button" id="btn-validate-folio"
+              <input type="text" id="rec-otp-input" inputmode="numeric" maxlength="6" placeholder="000000"
+                class="flex-1 px-3.5 py-2.5 text-base font-mono tracking-[0.25em] text-center bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent" />
+              <button type="button" id="btn-validate-otp"
                 class="px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-white font-bold text-xs transition-colors">
-                Validar folio
+                Validar código
               </button>
             </div>
+
             <div id="rec-error-step2" class="hidden bg-red-50 border border-red-200 text-red-700 text-xs font-medium p-3 rounded-xl"></div>
+
+            <div class="flex items-center justify-between pt-1">
+              <button type="button" id="btn-otp-change-email"
+                class="text-xs font-semibold text-slate-600 hover:text-accent">
+                Cambiar correo
+              </button>
+              <button type="button" id="btn-otp-resend"
+                class="text-xs font-semibold text-accent hover:underline">
+                Generar nuevo código OTP
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- PASO 3: Mostrar matrícula recuperada y definir nueva contraseña -->
+        <div id="recovery-step-3" class="hidden space-y-4">
+          <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-1">
+            <span class="text-[11px] font-bold uppercase text-emerald-700">✓ Código OTP verificado</span>
+            <p class="text-xs text-slate-700">
+              Tu matrícula / usuario registrado es:
+              <strong id="rec-recovered-matricula" class="font-mono text-sm text-slate-900 bg-white px-2 py-0.5 rounded border border-emerald-200"></strong>
+            </p>
           </div>
 
-          <!-- Campos liberados únicamente si el folio concuerda -->
-          <div id="rec-password-unlock" class="hidden space-y-3.5 pt-3 border-t border-slate-200">
-            <div class="bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold p-2.5 rounded-xl">
-              ✓ Folio verificado. Ya puedes definir tu nueva contraseña.
-            </div>
-
+          <div class="space-y-3">
             <div>
               <label for="rec-new-password" class="block text-xs font-semibold text-slate-700 mb-1">Nueva contraseña *</label>
-              <input type="password" id="rec-new-password" minlength="6" placeholder="Mínimo 6 caracteres"
-                class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent" />
+              <div class="relative">
+                <input type="password" id="rec-new-password" minlength="6" placeholder="Mínimo 6 caracteres (permite símbolos)"
+                  class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent pr-16" />
+                <button type="button" id="btn-toggle-rec-pass"
+                  class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-500 hover:text-accent px-1.5 py-1">
+                  Ver
+                </button>
+              </div>
             </div>
 
             <div>
@@ -95,7 +152,7 @@ export function renderRecoveryView(container, callbacks = {}) {
 
             <button type="button" id="btn-save-new-password"
               class="w-full py-3 rounded-xl bg-accent hover:bg-accent-hover text-white font-bold text-sm transition-colors">
-              Guardar
+              Guardar contraseña
             </button>
           </div>
         </div>
@@ -103,26 +160,61 @@ export function renderRecoveryView(container, callbacks = {}) {
     `
   });
 
-  document.getElementById('btn-recovery-back')?.addEventListener('click', () => {
-    clearRecoverySession();
-    onBackToLogin?.();
-  });
+  function highlightStep(step) {
+    const activeCls = 'px-2 py-1.5 rounded-lg bg-blue-50 text-accent border border-blue-200';
+    const doneCls = 'px-2 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200';
+    const idleCls = 'px-2 py-1.5 rounded-lg bg-slate-100 text-slate-500 border border-slate-200';
 
-  document.getElementById('btn-generate-folio')?.addEventListener('click', async () => {
-    const emailInput = document.getElementById('rec-email')?.value || '';
+    const p1 = document.getElementById('otp-pill-1');
+    const p2 = document.getElementById('otp-pill-2');
+    const p3 = document.getElementById('otp-pill-3');
+
+    if (p1) p1.className = step > 1 ? doneCls : activeCls;
+    if (p2) p2.className = step === 2 ? activeCls : step > 2 ? doneCls : idleCls;
+    if (p3) p3.className = step === 3 ? activeCls : idleCls;
+  }
+
+  function startCountdownUi(expiresAt) {
+    stopOtpCountdown();
+    const timerEl = document.getElementById('otp-countdown');
+
+    const tick = () => {
+      if (!document.getElementById('recovery-step-2')) {
+        stopOtpCountdown();
+        return;
+      }
+      const left = expiresAt - Date.now();
+      if (timerEl) timerEl.textContent = formatCountdown(left);
+      if (left <= 0) {
+        stopOtpCountdown();
+        const err2 = document.getElementById('rec-error-step2');
+        if (err2) {
+          err2.textContent = 'El código OTP expiró. Solicita uno nuevo.';
+          err2.classList.remove('hidden');
+        }
+        const validateBtn = document.getElementById('btn-validate-otp');
+        if (validateBtn) validateBtn.disabled = true;
+      }
+    };
+
+    tick();
+    otpCountdownInterval = setInterval(tick, 1000);
+  }
+
+  async function requestNewOtpForEmail(emailVal) {
     const err1 = document.getElementById('rec-error-step1');
-    const btn = document.getElementById('btn-generate-folio');
+    const sendBtn = document.getElementById('btn-send-otp');
 
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Verificando en Supabase...';
+    if (sendBtn) {
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'Verificando correo...';
     }
 
-    const res = await generateRecoveryFolio(emailInput);
+    const res = await startEmailOtpRecovery(emailVal);
 
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = 'Verificar correo y generar folio';
+    if (sendBtn) {
+      sendBtn.disabled = false;
+      sendBtn.textContent = 'Generar código OTP de 6 dígitos';
     }
 
     if (!res.ok) {
@@ -136,32 +228,99 @@ export function renderRecoveryView(container, callbacks = {}) {
     err1?.classList.add('hidden');
     document.getElementById('recovery-step-1')?.classList.add('hidden');
     document.getElementById('recovery-step-2')?.classList.remove('hidden');
+    document.getElementById('recovery-step-3')?.classList.add('hidden');
+    highlightStep(2);
 
-    const preview = document.getElementById('rec-folio-preview');
+    const preview = document.getElementById('rec-otp-preview');
     const meta = document.getElementById('rec-account-meta');
-    if (preview) preview.textContent = res.session.folio;
-    if (meta) meta.innerHTML = `${escapeHtml(res.session.name)} (${escapeHtml(res.session.email)})`;
+    const attemptsLabel = document.getElementById('otp-attempts-label');
+    const otpInput = document.getElementById('rec-otp-input');
+    const validateBtn = document.getElementById('btn-validate-otp');
+    const err2 = document.getElementById('rec-error-step2');
 
-    document.getElementById('rec-folio-input')?.focus();
+    if (preview) preview.textContent = res.session.otp;
+    if (meta) {
+      meta.innerHTML = `Destinatario: <strong>${escapeHtml(res.session.email)}</strong> (${escapeHtml(res.session.name)})`;
+    }
+    if (attemptsLabel) attemptsLabel.textContent = 'Intentos disponibles: 3 de 3';
+    if (otpInput) {
+      otpInput.value = '';
+      otpInput.disabled = false;
+      otpInput.focus();
+    }
+    if (validateBtn) validateBtn.disabled = false;
+    err2?.classList.add('hidden');
+
+    startCountdownUi(res.session.expiresAt);
+  }
+
+  document.getElementById('btn-recovery-back')?.addEventListener('click', () => {
+    stopOtpCountdown();
+    clearRecoverySession();
+    onBackToLogin?.();
   });
 
-  document.getElementById('btn-validate-folio')?.addEventListener('click', () => {
-    const folioInput = document.getElementById('rec-folio-input')?.value || '';
+  document.getElementById('btn-send-otp')?.addEventListener('click', () => {
+    const emailInput = document.getElementById('rec-email')?.value || '';
+    requestNewOtpForEmail(emailInput);
+  });
+
+  document.getElementById('btn-otp-resend')?.addEventListener('click', () => {
+    const emailInput = document.getElementById('rec-email')?.value || '';
+    requestNewOtpForEmail(emailInput);
+  });
+
+  document.getElementById('btn-otp-change-email')?.addEventListener('click', () => {
+    stopOtpCountdown();
+    clearRecoverySession();
+    document.getElementById('recovery-step-2')?.classList.add('hidden');
+    document.getElementById('recovery-step-1')?.classList.remove('hidden');
+    highlightStep(1);
+    document.getElementById('rec-email')?.focus();
+  });
+
+  document.getElementById('btn-validate-otp')?.addEventListener('click', () => {
+    const otpInput = document.getElementById('rec-otp-input')?.value || '';
     const err2 = document.getElementById('rec-error-step2');
-    const res = verifyRecoveryFolio(folioInput);
+    const attemptsLabel = document.getElementById('otp-attempts-label');
+    const validateBtn = document.getElementById('btn-validate-otp');
+    const res = verifyRecoveryOtpCode(otpInput);
 
     if (!res.ok) {
+      if (attemptsLabel && typeof res.remainingAttempts === 'number') {
+        attemptsLabel.textContent = `Intentos disponibles: ${res.remainingAttempts} de 3`;
+      }
       if (err2) {
         err2.textContent = res.error;
         err2.classList.remove('hidden');
       }
+      if (res.locked || res.expired) {
+        stopOtpCountdown();
+        if (validateBtn) validateBtn.disabled = true;
+      }
       return;
     }
 
+    stopOtpCountdown();
     err2?.classList.add('hidden');
-    document.getElementById('rec-folio-box')?.classList.add('hidden');
-    document.getElementById('rec-password-unlock')?.classList.remove('hidden');
+    document.getElementById('recovery-step-2')?.classList.add('hidden');
+    document.getElementById('recovery-step-3')?.classList.remove('hidden');
+    highlightStep(3);
+
+    const matEl = document.getElementById('rec-recovered-matricula');
+    if (matEl) matEl.textContent = res.matricula || res.email;
     document.getElementById('rec-new-password')?.focus();
+  });
+
+  document.getElementById('btn-toggle-rec-pass')?.addEventListener('click', () => {
+    const p1 = document.getElementById('rec-new-password');
+    const p2 = document.getElementById('rec-confirm-password');
+    const toggleBtn = document.getElementById('btn-toggle-rec-pass');
+    if (!p1) return;
+    const toText = p1.type === 'password';
+    p1.type = toText ? 'text' : 'password';
+    if (p2) p2.type = toText ? 'text' : 'password';
+    if (toggleBtn) toggleBtn.textContent = toText ? 'Ocultar' : 'Ver';
   });
 
   document.getElementById('btn-save-new-password')?.addEventListener('click', async () => {
@@ -179,7 +338,7 @@ export function renderRecoveryView(container, callbacks = {}) {
 
     if (btn) {
       btn.disabled = false;
-      btn.textContent = 'Guardar';
+      btn.textContent = 'Guardar contraseña';
     }
 
     if (!res.ok) {
@@ -190,7 +349,7 @@ export function renderRecoveryView(container, callbacks = {}) {
       return;
     }
 
-    showToast('Contraseña actualizada en Supabase.');
+    showToast('Contraseña actualizada. Inicia sesión con tu nueva clave.');
     onRecovered?.(res.identifier);
   });
 }

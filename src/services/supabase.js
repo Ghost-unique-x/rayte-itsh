@@ -4,7 +4,8 @@ import {
   STORAGE_BUCKET,
   DB_KEYS,
   SESSION_KEY,
-  ADMIN_SESSION_KEY
+  ADMIN_SESSION_KEY,
+  VEHICLE_CAPACITY
 } from '../config/constants.js';
 
 let supabaseClient = null;
@@ -137,12 +138,17 @@ export function normalizeUser(raw) {
   const role = raw.rol || raw.role || 'pasajero';
   const name = raw.nombre || raw.name || '';
   const email = raw.correo || raw.email || '';
-  const career = raw.carrera || raw.career || '';
+  const career = raw.carrera || raw.area_academica || raw.career || '';
   const municipality = raw.municipio || raw.municipality || 'Huatusco';
   const locality = raw.localidad || raw.locality || 'Centro';
   const password = raw.password || raw.contrasena || '';
   const vehicle = raw.vehiculo || raw.vehicle || (role === 'conductor' ? 'Sedán' : null);
+  const ageVal = raw.edad ?? raw.age ?? null;
+  const age = ageVal !== null && ageVal !== '' && !Number.isNaN(Number(ageVal)) ? Number(ageVal) : null;
+  const maxSeats = raw.asientos_max || (vehicle ? (VEHICLE_CAPACITY[vehicle] || 4) : null);
+  const facePhoto = raw.foto_rostro_url || raw.foto_rostro || raw.face_photo || raw.facePhoto || '';
   const idCardPhoto = raw.foto_credencial || raw.credencial_url || raw.id_card_photo || raw.idCardPhoto || '';
+  const licensePhoto = raw.foto_licencia || raw.license_photo || raw.licensePhoto || '';
 
   return {
     id: String(raw.id || ''),
@@ -153,6 +159,8 @@ export function normalizeUser(raw) {
     correo: email,
     career,
     carrera: career,
+    age,
+    edad: age,
     municipality,
     municipio: municipality,
     locality,
@@ -160,53 +168,89 @@ export function normalizeUser(raw) {
     role,
     rol: role,
     password,
-    facePhoto: raw.foto_rostro || raw.face_photo || raw.facePhoto || '',
+    facePhoto,
     idCardPhoto,
-    licensePhoto: raw.foto_licencia || raw.license_photo || raw.licensePhoto || '',
+    licensePhoto,
     vehicle,
     vehiculo: vehicle,
+    maxSeats,
     registeredAt: raw.created_at || raw.registeredAt || new Date().toISOString()
   };
 }
 
 export function initLocalStorage() {
-  if (!localStorage.getItem(DB_KEYS.USERS)) {
-    localStorage.setItem(DB_KEYS.USERS, JSON.stringify([]));
-  }
+  Object.values(DB_KEYS).forEach((key) => {
+    if (!localStorage.getItem(key)) {
+      localStorage.setItem(key, JSON.stringify([]));
+    }
+  });
 }
 
-export function getLocalUsers() {
+export function readLocalList(key) {
   try {
-    const parsed = JSON.parse(localStorage.getItem(DB_KEYS.USERS) || '[]');
-    return Array.isArray(parsed) ? parsed.map(normalizeUser).filter(Boolean) : [];
+    const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
+export function writeLocalList(key, items) {
+  localStorage.setItem(key, JSON.stringify(Array.isArray(items) ? items : []));
+}
+
+export function getLocalUsers() {
+  return readLocalList(DB_KEYS.USERS).map(normalizeUser).filter(Boolean);
+}
+
+/**
+ * Fusiona un registro de usuario preservando campos locales existentes si el servidor
+ * devuelve valores vacíos por columnas pendientes en el esquema.
+ */
 export function saveUserToLocalCache(user) {
-  const normalized = normalizeUser(user);
-  if (!normalized) return null;
+  const incoming = normalizeUser(user);
+  if (!incoming || !incoming.id) return null;
+
   const users = getLocalUsers();
-  const idx = users.findIndex((u) => u.id === normalized.id);
+  const idx = users.findIndex((u) => u.id === incoming.id);
+  const existing = idx !== -1 ? users[idx] : null;
+
+  const merged = existing
+    ? {
+        ...existing,
+        ...incoming,
+        career: incoming.career || existing.career || '',
+        carrera: incoming.career || existing.carrera || '',
+        age: incoming.age ?? existing.age ?? null,
+        edad: incoming.edad ?? existing.edad ?? null,
+        facePhoto: incoming.facePhoto || existing.facePhoto || '',
+        idCardPhoto: incoming.idCardPhoto || existing.idCardPhoto || '',
+        licensePhoto: incoming.licensePhoto || existing.licensePhoto || '',
+        vehicle: incoming.vehicle || existing.vehicle || null,
+        vehiculo: incoming.vehiculo || existing.vehiculo || null,
+        maxSeats: incoming.maxSeats || existing.maxSeats || null
+      }
+    : incoming;
+
   if (idx !== -1) {
-    users[idx] = normalized;
+    users[idx] = merged;
   } else {
-    users.unshift(normalized);
+    users.unshift(merged);
   }
-  localStorage.setItem(DB_KEYS.USERS, JSON.stringify(users));
-  return normalized;
+
+  writeLocalList(DB_KEYS.USERS, users);
+  return merged;
 }
 
 export function removeUserFromLocalCache(userId) {
   const filtered = getLocalUsers().filter((u) => u.id !== userId);
-  localStorage.setItem(DB_KEYS.USERS, JSON.stringify(filtered));
+  writeLocalList(DB_KEYS.USERS, filtered);
 }
 
 export function resetAllLocalData() {
   sessionStorage.removeItem(SESSION_KEY);
   sessionStorage.removeItem(ADMIN_SESSION_KEY);
-  localStorage.setItem(DB_KEYS.USERS, JSON.stringify([]));
+  Object.values(DB_KEYS).forEach((key) => localStorage.setItem(key, JSON.stringify([])));
   broadcastSync('DATABASE_RESET');
 }
 
@@ -244,6 +288,49 @@ export async function uploadDocumentToStorage(file, userId, fileKind) {
 }
 
 /**
+ * Busca archivos reales dentro de `documentos/<userId>/` como respaldo para el visor Admin
+ * cuando la fila de tabla no tenga todavía todas las columnas de URL pobladas.
+ */
+export async function resolveUserStoragePhotos(user) {
+  if (!user || !user.id || !supabaseClient) return user;
+
+  const missingFace = !user.facePhoto;
+  const missingCard = !user.idCardPhoto;
+  const missingLicense = user.role === 'conductor' && !user.licensePhoto;
+
+  if (!missingFace && !missingCard && !missingLicense) return user;
+
+  try {
+    const { data, error } = await supabaseClient.storage
+      .from(STORAGE_BUCKET)
+      .list(user.id, { limit: 20, sortBy: { column: 'name', order: 'desc' } });
+
+    if (error || !Array.isArray(data) || data.length === 0) return user;
+
+    const getUrl = (prefix) => {
+      const match = data.find((item) => item.name?.startsWith(`${prefix}_`));
+      if (!match) return '';
+      const { data: pub } = supabaseClient.storage
+        .from(STORAGE_BUCKET)
+        .getPublicUrl(`${user.id}/${match.name}`);
+      return pub?.publicUrl || '';
+    };
+
+    const hydrated = {
+      ...user,
+      facePhoto: user.facePhoto || getUrl('rostro'),
+      idCardPhoto: user.idCardPhoto || getUrl('credencial'),
+      licensePhoto: user.role === 'conductor' ? (user.licensePhoto || getUrl('licencia')) : user.licensePhoto
+    };
+
+    return saveUserToLocalCache(hydrated) || hydrated;
+  } catch (err) {
+    console.warn('No se pudieron listar documentos en Storage:', err);
+    return user;
+  }
+}
+
+/**
  * Comprime una imagen seleccionada en el navegador a JPEG (máx. 420px de ancho).
  */
 export function compressImageFile(file) {
@@ -275,22 +362,26 @@ export function compressImageFile(file) {
   });
 }
 
-export function broadcastSync(type) {
+export function broadcastSync(type, payload = {}) {
   if (syncChannel) {
-    syncChannel.postMessage({ type, timestamp: Date.now() });
+    syncChannel.postMessage({ type, payload, timestamp: Date.now() });
   }
 }
 
 export function subscribeRealtimeSync(onEvent) {
   if (syncChannel) {
     syncChannel.onmessage = (event) => {
-      onEvent(event.data?.type || 'SYNC');
+      onEvent(event.data?.type || 'SYNC', event.data?.payload || {});
     };
   }
 
+  const watchedKeys = new Set(Object.values(DB_KEYS));
   window.addEventListener('storage', (e) => {
-    if (e.key === DB_KEYS.USERS) {
-      onEvent('STORAGE_CHANGED');
+    if (watchedKeys.has(e.key)) {
+      if (e.key === DB_KEYS.RIDES) onEvent('RIDES_CHANGED');
+      else if (e.key === DB_KEYS.BOOKINGS) onEvent('BOOKINGS_CHANGED');
+      else if (e.key === DB_KEYS.DRIVER_REVIEWS) onEvent('REVIEWS_CHANGED');
+      else onEvent('USERS_CHANGED');
     }
   });
 
@@ -298,9 +389,18 @@ export function subscribeRealtimeSync(onEvent) {
 
   try {
     return supabaseClient
-      .channel('rayte_itsh_usuarios_realtime')
+      .channel('rayte_itsh_realtime_all')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'usuarios' }, () => {
         onEvent('USERS_CHANGED');
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'viajes' }, () => {
+        onEvent('RIDES_CHANGED');
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'reservas' }, () => {
+        onEvent('BOOKINGS_CHANGED');
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'resenas' }, () => {
+        onEvent('REVIEWS_CHANGED');
       })
       .subscribe();
   } catch (err) {

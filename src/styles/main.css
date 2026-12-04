@@ -81,3 +81,39 @@ body {
 .leaflet-popup-tip {
   background: #ffffff !important;
 }
+
+/* Pasarela de reseñas con transición fade-in / fade-out */
+.review-fade-card {
+  transition: opacity 360ms ease, transform 360ms ease;
+}
+
+.review-fade-active {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.review-fade-hidden {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+/* Contenedor de código QR y visor de cámara */
+#qrcode-container img,
+#qrcode-container canvas {
+  margin-left: auto;
+  margin-right: auto;
+  border-radius: 0.75rem;
+}
+
+#qr-reader {
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  background-color: #0f172a;
+}
+
+#qr-reader video {
+  width: 100% !important;
+  border-radius: 0.5rem;
+  object-fit: cover;
+}

@@ -7,7 +7,9 @@ import {
   refreshCurrentUserFromSupabase,
   renderLoginView,
   renderRecoveryView,
-  renderRegisterView
+  renderRegisterView,
+  stopHomeReviewsCarousel,
+  stopOtpCountdown
 } from './modules/auth/index.js';
 import {
   destroyAdminMap,
@@ -16,6 +18,7 @@ import {
   showAdminDashboard
 } from './modules/admin/index.js';
 import {
+  refreshActiveRoleDashboardData,
   renderRoleDashboard,
   resolveTargetView
 } from './modules/roles/index.js';
@@ -28,6 +31,8 @@ import {
   toggleHeaderSessionControls
 } from './utils/ui.js';
 
+let livePollInterval = null;
+
 function getViewContainer() {
   return document.getElementById('view-container');
 }
@@ -35,6 +40,25 @@ function getViewContainer() {
 function clearModalsRoot() {
   const root = document.getElementById('modals-root');
   if (root) root.innerHTML = '';
+}
+
+function startDashboardLivePolling() {
+  stopDashboardLivePolling();
+  livePollInterval = setInterval(async () => {
+    if (document.visibilityState !== 'visible') return;
+    if (!document.getElementById('view-role-dashboard')) return;
+    const activeUser = getCurrentUser();
+    if (activeUser) {
+      await refreshActiveRoleDashboardData(activeUser);
+    }
+  }, 5000);
+}
+
+function stopDashboardLivePolling() {
+  if (livePollInterval) {
+    clearInterval(livePollInterval);
+    livePollInterval = null;
+  }
 }
 
 async function navigateTo(target, options = {}) {
@@ -45,7 +69,14 @@ async function navigateTo(target, options = {}) {
     destroyAdminMap();
   }
   if (target !== 'recovery') {
+    stopOtpCountdown();
     clearRecoverySession();
+  }
+  if (target !== 'login') {
+    stopHomeReviewsCarousel();
+  }
+  if (target !== 'passenger' && target !== 'driver') {
+    stopDashboardLivePolling();
   }
 
   const adminSession = getAdminSession();
@@ -60,7 +91,10 @@ async function navigateTo(target, options = {}) {
   }
 
   if (target === 'login') {
-    toggleHeaderSessionControls(Boolean(currentUser || adminSession), currentUser ? currentUser.name.split(' ')[0] : adminSession ? 'Admin' : '');
+    toggleHeaderSessionControls(
+      Boolean(currentUser || adminSession),
+      currentUser ? currentUser.name.split(' ')[0] : adminSession ? 'Admin' : ''
+    );
     renderLoginView(
       container,
       {
@@ -132,16 +166,20 @@ async function navigateTo(target, options = {}) {
       return;
     }
     toggleHeaderSessionControls(true, `${currentUser.name.split(' ')[0]} (${currentUser.role})`);
-    renderRoleDashboard(container, currentUser, {
+    await renderRoleDashboard(container, currentUser, {
       onUnauthorized: (reason) => {
         showToast(reason);
         navigateTo('login');
       }
     });
+    startDashboardLivePolling();
   }
 }
 
 function handleGlobalLogout() {
+  stopDashboardLivePolling();
+  stopHomeReviewsCarousel();
+  stopOtpCountdown();
   destroyAdminMap();
   clearModalsRoot();
   logoutUser();
@@ -177,12 +215,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const user = getCurrentUser();
-    if (user && document.getElementById('view-role-dashboard')) {
-      const refreshed = await refreshCurrentUserFromSupabase();
-      if (refreshed) {
-        const nextView = resolveTargetView(refreshed, null);
-        navigateTo(nextView === 'landing' ? 'login' : nextView);
-      }
+    if (!user || !document.getElementById('view-role-dashboard')) return;
+
+    if (
+      eventType === 'RIDES_CHANGED' ||
+      eventType === 'BOOKINGS_CHANGED' ||
+      eventType === 'REVIEWS_CHANGED'
+    ) {
+      await refreshActiveRoleDashboardData(user);
+      return;
+    }
+
+    const refreshed = await refreshCurrentUserFromSupabase();
+    if (refreshed) {
+      await refreshActiveRoleDashboardData(refreshed);
     }
   });
 

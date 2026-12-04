@@ -17,5 +17,6 @@ export {
 export {
   renderPassengerDashboard,
   renderDriverDashboard,
-  renderRoleDashboard
+  renderRoleDashboard,
+  refreshActiveRoleDashboardData
 } from './dashboards.js';

@@ -5,8 +5,8 @@ export {
   logoutUser,
   loginWithCredentials,
   registerNewUser,
-  generateRecoveryFolio,
-  verifyRecoveryFolio,
+  startEmailOtpRecovery,
+  verifyRecoveryOtpCode,
   saveRecoveredPassword,
   clearRecoverySession,
   getAdminSession,
@@ -14,6 +14,6 @@ export {
   logoutAdminSession
 } from './authService.js';
 
-export { renderLoginView } from './login.js';
+export { renderLoginView, stopHomeReviewsCarousel } from './login.js';
 export { renderRegisterView } from './register.js';
-export { renderRecoveryView } from './recovery.js';
+export { renderRecoveryView, stopOtpCountdown } from './recovery.js';

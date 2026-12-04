@@ -1,25 +1,135 @@
-import { showToast } from '../../utils/ui.js';
+import { RESENAS_IMAGE_POOL, REVIEW_SNIPPETS } from '../../config/constants.js';
+import { escapeHtml, safeImageUrl, showToast } from '../../utils/ui.js';
 import { renderAuthSplitLayout } from './authLayout.js';
 import { loginWithCredentials } from './authService.js';
 
+let reviewsCarouselTimer = null;
+
+export function stopHomeReviewsCarousel() {
+  if (reviewsCarouselTimer) {
+    clearInterval(reviewsCarouselTimer);
+    reviewsCarouselTimer = null;
+  }
+}
+
+function shuffleArray(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function buildRandomizedReviewSlides() {
+  const images = shuffleArray(RESENAS_IMAGE_POOL);
+  const snippets = shuffleArray(REVIEW_SNIPPETS);
+
+  return images.map((imgUrl, index) => {
+    const snippet = snippets[index % snippets.length];
+    const rating = index % 5 === 4 ? 4 : 5;
+    return {
+      imgUrl,
+      rating,
+      author: snippet.author,
+      career: snippet.career,
+      route: snippet.route,
+      comment: snippet.comment
+    };
+  });
+}
+
+function renderStarsMarkup(rating) {
+  const safeRating = Math.max(1, Math.min(5, Number(rating) || 5));
+  let html = '';
+  for (let i = 1; i <= 5; i += 1) {
+    html += `<span class="${i <= safeRating ? 'text-amber-400' : 'text-slate-600'} text-sm leading-none">★</span>`;
+  }
+  return html;
+}
+
 export function renderLoginView(container, callbacks = {}, prefillIdentifier = '') {
   const { onGoToRegister, onGoToRecovery, onLoginSuccess } = callbacks;
+  stopHomeReviewsCarousel();
+
+  const slides = buildRandomizedReviewSlides();
+  let activeIndex = 0;
+  let isPaused = false;
+
+  const asideHtml = `
+    <div id="reviews-carousel-root" class="flex flex-col justify-between h-full gap-4">
+      <div class="space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <span class="inline-block text-[11px] font-bold uppercase tracking-wider bg-white/10 text-blue-300 px-3 py-1 rounded-full border border-white/15">
+            Pasarela de Reseñas ITSH
+          </span>
+          <span id="review-carousel-counter" class="text-[11px] font-mono text-slate-400">
+            1 / ${slides.length}
+          </span>
+        </div>
+
+        <h2 class="text-xl sm:text-2xl font-extrabold leading-snug text-white">
+          Movilidad universitaria compartida en Huatusco
+        </h2>
+      </div>
+
+      <!-- Tarjeta rotatoria de reseña (fade-in / fade-out cada 4.5s) -->
+      <div id="review-slide-card"
+        class="review-fade-card review-fade-active bg-slate-800/80 border border-slate-700 rounded-2xl p-4 space-y-3">
+        <div class="relative overflow-hidden rounded-xl border border-slate-700 bg-slate-950">
+          <img id="review-slide-image" src="${safeImageUrl(slides[0].imgUrl)}" alt="Reseña comunidad ITSH"
+            class="w-full h-44 sm:h-48 object-cover" />
+          <span id="review-slide-route"
+            class="absolute bottom-2.5 left-2.5 bg-slate-900/85 text-white text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-white/15">
+            ${escapeHtml(slides[0].route)}
+          </span>
+        </div>
+
+        <div class="flex items-center justify-between gap-2">
+          <div id="review-slide-stars" class="flex items-center gap-0.5">
+            ${renderStarsMarkup(slides[0].rating)}
+          </div>
+          <span id="review-hover-badge" class="text-[10px] font-medium text-slate-400">
+            Pasa el cursor para pausar
+          </span>
+        </div>
+
+        <p id="review-slide-comment" class="text-xs sm:text-sm text-slate-200 leading-relaxed min-h-[3.25rem]">
+          “${escapeHtml(slides[0].comment)}”
+        </p>
+
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-700/80">
+          <div class="min-w-0">
+            <p id="review-slide-author" class="text-xs font-bold text-white truncate">${escapeHtml(slides[0].author)}</p>
+            <p id="review-slide-career" class="text-[11px] text-slate-400 truncate">${escapeHtml(slides[0].career)}</p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-shrink-0">
+            <button type="button" id="btn-review-prev" aria-label="Reseña anterior"
+              class="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/15 transition-colors">
+              ‹
+            </button>
+            <button type="button" id="btn-review-next" aria-label="Siguiente reseña"
+              class="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/15 transition-colors">
+              ›
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <p class="text-[11px] text-slate-400">
+        Instituto Tecnológico Superior de Huatusco • Comunidad verificada
+      </p>
+    </div>
+  `;
 
   renderAuthSplitLayout(container, {
     sectionId: 'view-login',
-    panelTag: 'Acceso Universitario • Fase 1',
-    panelTitle: 'Inicia sesión en Rayte ITSH',
-    panelDescription: 'Ingresa con tu número de control, número personal o correo electrónico registrado para acceder a tu panel de Pasajero o Conductor.',
-    highlights: [
-      'Detección automática de rol desde Supabase',
-      'Registro exclusivo para Pasajeros y Conductores',
-      'Recuperación de contraseña validada por folio'
-    ],
+    customAsideHtml: asideHtml,
     formHtml: `
-      <div class="space-y-5">
+      <div class="space-y-5 flex flex-col justify-center h-full">
         <div class="border-b border-slate-200 pb-3">
           <h3 class="text-lg sm:text-xl font-extrabold text-slate-900">Iniciar sesión</h3>
-          <p class="text-xs text-slate-500 mt-0.5">Accede con tus credenciales registradas</p>
+          <p class="text-xs text-slate-500 mt-0.5">Ingresa con tu número de control, personal o correo</p>
         </div>
 
         <form id="login-form" class="space-y-4">
@@ -28,7 +138,7 @@ export function renderLoginView(container, callbacks = {}, prefillIdentifier = '
               Número de control, personal o correo *
             </label>
             <input type="text" id="login-id" required placeholder="Ej. 23010456 o correo@dominio.com"
-              value="${prefillIdentifier ? prefillIdentifier.replace(/"/g, '&quot;') : ''}"
+              value="${prefillIdentifier ? escapeHtml(prefillIdentifier) : ''}"
               class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent" />
           </div>
 
@@ -66,12 +176,73 @@ export function renderLoginView(container, callbacks = {}, prefillIdentifier = '
           </button>
           <button type="button" id="btn-go-recovery"
             class="text-xs font-semibold text-accent hover:text-accent-hover hover:underline text-left sm:text-right">
-            ¿Olvidaste tu contraseña?
+            ¿Olvidaste tu usuario o contraseña?
           </button>
         </div>
       </div>
     `
   });
+
+  function showSlide(targetIndex) {
+    const cardEl = document.getElementById('review-slide-card');
+    if (!cardEl) {
+      stopHomeReviewsCarousel();
+      return;
+    }
+
+    activeIndex = (targetIndex + slides.length) % slides.length;
+    const item = slides[activeIndex];
+
+    cardEl.classList.remove('review-fade-active');
+    cardEl.classList.add('review-fade-hidden');
+
+    setTimeout(() => {
+      if (!document.getElementById('review-slide-card')) return;
+      const imgEl = document.getElementById('review-slide-image');
+      const routeEl = document.getElementById('review-slide-route');
+      const starsEl = document.getElementById('review-slide-stars');
+      const commentEl = document.getElementById('review-slide-comment');
+      const authorEl = document.getElementById('review-slide-author');
+      const careerEl = document.getElementById('review-slide-career');
+      const counterEl = document.getElementById('review-carousel-counter');
+
+      if (imgEl) imgEl.src = safeImageUrl(item.imgUrl);
+      if (routeEl) routeEl.textContent = item.route;
+      if (starsEl) starsEl.innerHTML = renderStarsMarkup(item.rating);
+      if (commentEl) commentEl.textContent = `“${item.comment}”`;
+      if (authorEl) authorEl.textContent = item.author;
+      if (careerEl) careerEl.textContent = item.career;
+      if (counterEl) counterEl.textContent = `${activeIndex + 1} / ${slides.length}`;
+
+      cardEl.classList.remove('review-fade-hidden');
+      cardEl.classList.add('review-fade-active');
+    }, 240);
+  }
+
+  const carouselCard = document.getElementById('review-slide-card');
+  const hoverBadge = document.getElementById('review-hover-badge');
+
+  carouselCard?.addEventListener('mouseenter', () => {
+    isPaused = true;
+    if (hoverBadge) hoverBadge.textContent = 'Pausado';
+  });
+  carouselCard?.addEventListener('mouseleave', () => {
+    isPaused = false;
+    if (hoverBadge) hoverBadge.textContent = 'Pasa el cursor para pausar';
+  });
+
+  document.getElementById('btn-review-prev')?.addEventListener('click', () => showSlide(activeIndex - 1));
+  document.getElementById('btn-review-next')?.addEventListener('click', () => showSlide(activeIndex + 1));
+
+  reviewsCarouselTimer = setInterval(() => {
+    if (!document.getElementById('reviews-carousel-root')) {
+      stopHomeReviewsCarousel();
+      return;
+    }
+    if (!isPaused) {
+      showSlide(activeIndex + 1);
+    }
+  }, 4500);
 
   document.getElementById('btn-toggle-login-pass')?.addEventListener('click', () => {
     const passInput = document.getElementById('login-password');
@@ -86,8 +257,14 @@ export function renderLoginView(container, callbacks = {}, prefillIdentifier = '
     }
   });
 
-  document.getElementById('btn-go-register')?.addEventListener('click', () => onGoToRegister?.());
-  document.getElementById('btn-go-recovery')?.addEventListener('click', () => onGoToRecovery?.());
+  document.getElementById('btn-go-register')?.addEventListener('click', () => {
+    stopHomeReviewsCarousel();
+    onGoToRegister?.();
+  });
+  document.getElementById('btn-go-recovery')?.addEventListener('click', () => {
+    stopHomeReviewsCarousel();
+    onGoToRecovery?.();
+  });
 
   document.getElementById('login-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -117,6 +294,7 @@ export function renderLoginView(container, callbacks = {}, prefillIdentifier = '
     }
 
     errEl?.classList.add('hidden');
+    stopHomeReviewsCarousel();
     showToast(`Bienvenido, ${res.user.name.split(' ')[0]}`);
     onLoginSuccess?.(res.user);
   });

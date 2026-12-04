@@ -10,6 +10,7 @@ import {
   generateUuid,
   getLocalUsers,
   normalizeUser,
+  resolveUserStoragePhotos,
   safeSupabaseInsert,
   safeSupabaseUpdate,
   saveUserToLocalCache,
@@ -18,6 +19,8 @@ import {
 } from '../../services/supabase.js';
 
 let activeRecoverySession = null;
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 3;
 
 function matchesLoginIdentifier(user, queryLower) {
   const mat = (user.matricula || '').trim().toLowerCase();
@@ -48,7 +51,8 @@ export async function refreshCurrentUserFromSupabase() {
       .maybeSingle();
 
     if (!error && data) {
-      return saveUserToLocalCache(data);
+      const merged = saveUserToLocalCache(data);
+      return await resolveUserStoragePhotos(merged);
     }
   } catch (err) {
     console.warn('No se pudo refrescar perfil desde Supabase:', err);
@@ -108,9 +112,10 @@ export async function loginWithCredentials(identifier, password) {
     };
   }
 
-  saveUserToLocalCache(matchedUser);
+  const saved = saveUserToLocalCache(matchedUser);
+  await resolveUserStoragePhotos(saved);
   setUserSession(matchedUser.id);
-  return { ok: true, user: matchedUser };
+  return { ok: true, user: getCurrentUser() || saved };
 }
 
 export async function registerNewUser(payload, files, previews, onProgress) {
@@ -122,12 +127,13 @@ export async function registerNewUser(payload, files, previews, onProgress) {
     locality,
     email,
     career,
+    age,
     password,
     confirmPassword,
     vehicle
   } = payload;
 
-  // Regla estricta: prohibido crear rol Administrador en registro público
+  // Prohibición estricta: nunca se registra rol Administrador en interfaz pública
   if (role !== 'pasajero' && role !== 'conductor') {
     return { ok: false, error: 'Solo se permite registrar perfiles de Pasajero o Conductor.' };
   }
@@ -149,10 +155,15 @@ export async function registerNewUser(payload, files, previews, onProgress) {
   }
 
   if (!previews.face || !previews.idcard) {
-    return { ok: false, error: 'Sube tu foto de rostro y tu foto de credencial del ITSH.' };
+    return { ok: false, error: 'Sube tu foto de rostro y tu foto de credencial vigente del ITSH.' };
   }
 
+  let parsedAge = null;
   if (role === 'conductor') {
+    parsedAge = Number(age);
+    if (!Number.isInteger(parsedAge) || parsedAge < 18 || parsedAge > 85) {
+      return { ok: false, error: 'Para rol Conductor ingresa una edad válida (entre 18 y 85 años).' };
+    }
     if (!previews.license) {
       return { ok: false, error: 'Para rol Conductor es obligatorio subir la licencia de conducir vigente.' };
     }
@@ -203,40 +214,36 @@ export async function registerNewUser(payload, files, previews, onProgress) {
   const finalFace = faceUrl || previews.face;
   const finalIdCard = idCardUrl || previews.idcard;
   const finalLicense = role === 'conductor' ? (licenseUrl || previews.license) : null;
-
-  const fullRecord = {
-    id: userId,
-    nombre: name.trim(),
-    matricula: matricula.trim(),
-    correo: email.trim(),
-    carrera: career,
-    municipio: municipality,
-    localidad: locality.trim(),
-    rol: role,
-    password,
-    credencial_url: finalIdCard,
-    foto_rostro: finalFace,
-    foto_credencial: finalIdCard,
-    vehiculo: role === 'conductor' ? vehicle : null,
-    foto_licencia: finalLicense
-  };
+  const maxSeats = role === 'conductor' ? (VEHICLE_CAPACITY[vehicle] || 4) : 4;
 
   const minimalRecord = {
     id: userId,
     nombre: name.trim(),
     matricula: matricula.trim(),
     correo: email.trim(),
+    password,
+    rol: role,
+    area_academica: career,
     municipio: municipality,
     localidad: locality.trim(),
-    rol: role,
-    password,
     vehiculo: role === 'conductor' ? vehicle : null,
+    asientos_max: maxSeats,
+    foto_rostro_url: finalFace,
     credencial_url: finalIdCard
+  };
+
+  const fullRecord = {
+    ...minimalRecord,
+    carrera: career,
+    edad: parsedAge,
+    foto_rostro: finalFace,
+    foto_credencial: finalIdCard,
+    foto_licencia: finalLicense
   };
 
   let savedInSupabase = false;
   if (supabaseClient) {
-    if (onProgress) onProgress('Guardando usuario en tabla usuarios...');
+    if (onProgress) onProgress('Guardando usuario en Supabase...');
     const res = await safeSupabaseInsert('usuarios', fullRecord, minimalRecord);
     if (res.ok) {
       savedInSupabase = true;
@@ -252,16 +259,16 @@ export async function registerNewUser(payload, files, previews, onProgress) {
   return { ok: true, user: normalized, savedInSupabase };
 }
 
-function generateRecoveryCode() {
-  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-  let part = '';
-  for (let i = 0; i < 6; i += 1) {
-    part += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return `RYT-${part}`;
+function generateSixDigitOtp() {
+  const num = Math.floor(100000 + Math.random() * 900000);
+  return String(num);
 }
 
-export async function generateRecoveryFolio(email) {
+/**
+ * Paso 1 OTP: valida correo en Supabase / local, genera OTP de 6 dígitos (10 min, 3 intentos)
+ * y prepara el payload estándar de correo.
+ */
+export async function startEmailOtpRecovery(email) {
   const cleanEmail = (email || '').trim().toLowerCase();
   if (!cleanEmail) {
     return { ok: false, error: 'Ingresa tu correo electrónico personal registrado.' };
@@ -287,54 +294,108 @@ export async function generateRecoveryFolio(email) {
   }
 
   if (!matchedUser) {
-    return { ok: false, error: 'No existe ninguna cuenta registrada con este correo electrónico.' };
+    return { ok: false, error: 'No existe ninguna cuenta registrada con ese correo electrónico.' };
   }
 
-  const folio = generateRecoveryCode();
+  const otp = generateSixDigitOtp();
+  const expiresAt = Date.now() + OTP_TTL_MS;
+
+  const emailPayload = {
+    to: matchedUser.email,
+    subject: 'Rayte ITSH — Código de recuperación de acceso (OTP)',
+    otp,
+    text: `Tu código temporal Rayte ITSH es ${otp}. Expira en 10 minutos (máximo 3 intentos). Tu usuario/matrícula es ${matchedUser.matricula}.`
+  };
+
   activeRecoverySession = {
     userId: matchedUser.id,
     email: matchedUser.email,
     matricula: matchedUser.matricula,
     name: matchedUser.name,
-    folio,
+    otp,
+    expiresAt,
+    attempts: 0,
+    maxAttempts: OTP_MAX_ATTEMPTS,
     verified: false,
-    expiresAt: Date.now() + 15 * 60 * 1000
+    used: false,
+    emailPayload
   };
 
   return { ok: true, session: { ...activeRecoverySession } };
 }
 
-export function verifyRecoveryFolio(inputFolio) {
-  if (!activeRecoverySession) {
-    return { ok: false, error: 'Primero verifica tu correo para generar un folio.' };
-  }
-  if (Date.now() > activeRecoverySession.expiresAt) {
-    activeRecoverySession = null;
-    return { ok: false, error: 'El folio expiró. Solicita uno nuevo.' };
+/**
+ * Paso 2 OTP: verifica los 6 dígitos, controla límite de 3 intentos y vigencia de 10 minutos.
+ */
+export function verifyRecoveryOtpCode(inputOtp) {
+  if (!activeRecoverySession || activeRecoverySession.used) {
+    return { ok: false, locked: true, error: 'No hay un código activo. Solicita uno nuevo.' };
   }
 
-  const cleanInput = (inputFolio || '').trim().toUpperCase();
-  if (!cleanInput || cleanInput !== activeRecoverySession.folio) {
-    return { ok: false, error: 'El folio ingresado no concuerda. Verifica e intenta de nuevo.' };
+  if (Date.now() > activeRecoverySession.expiresAt) {
+    activeRecoverySession.used = true;
+    return { ok: false, expired: true, error: 'El código OTP expiró (límite de 10 minutos). Solicita uno nuevo.' };
+  }
+
+  const cleanOtp = String(inputOtp || '').replace(/\D/g, '').trim();
+  if (cleanOtp.length !== 6) {
+    return {
+      ok: false,
+      remainingAttempts: activeRecoverySession.maxAttempts - activeRecoverySession.attempts,
+      error: 'Ingresa el código numérico completo de 6 dígitos.'
+    };
+  }
+
+  if (cleanOtp !== activeRecoverySession.otp) {
+    activeRecoverySession.attempts += 1;
+    const remaining = Math.max(0, activeRecoverySession.maxAttempts - activeRecoverySession.attempts);
+
+    if (remaining === 0) {
+      activeRecoverySession.used = true;
+      return {
+        ok: false,
+        locked: true,
+        remainingAttempts: 0,
+        error: 'Se agotaron los 3 intentos permitidos. El código fue invalidado; genera uno nuevo.'
+      };
+    }
+
+    return {
+      ok: false,
+      locked: false,
+      remainingAttempts: remaining,
+      error: `Código incorrecto. Te quedan ${remaining} ${remaining === 1 ? 'intento' : 'intentos'}.`
+    };
   }
 
   activeRecoverySession.verified = true;
   return {
     ok: true,
     matricula: activeRecoverySession.matricula,
+    email: activeRecoverySession.email,
     name: activeRecoverySession.name
   };
 }
 
+/**
+ * Paso 3 OTP: actualiza la contraseña en Supabase e invalida inmediatamente el OTP.
+ */
 export async function saveRecoveredPassword(newPassword, confirmPassword) {
-  if (!activeRecoverySession || !activeRecoverySession.verified) {
-    return { ok: false, error: 'Debes validar tu folio primero antes de cambiar la contraseña.' };
+  if (!activeRecoverySession || !activeRecoverySession.verified || activeRecoverySession.used) {
+    return { ok: false, error: 'Debes validar tu código OTP vigente antes de guardar una nueva contraseña.' };
   }
+
+  if (Date.now() > activeRecoverySession.expiresAt) {
+    activeRecoverySession = null;
+    return { ok: false, error: 'El tiempo del código OTP expiró. Inicia la recuperación de nuevo.' };
+  }
+
   if (!newPassword || newPassword.length < 6) {
-    return { ok: false, error: 'La nueva contraseña debe tener al menos 6 caracteres.' };
+    return { ok: false, error: 'La nueva contraseña debe tener al menos 6 caracteres (puedes usar letras, números y símbolos).' };
   }
+
   if (newPassword !== confirmPassword) {
-    return { ok: false, error: 'Las contraseñas no coinciden.' };
+    return { ok: false, error: 'Las contraseñas ingresadas no coinciden.' };
   }
 
   const targetUserId = activeRecoverySession.userId;
@@ -347,6 +408,7 @@ export async function saveRecoveredPassword(newPassword, confirmPassword) {
     saveUserToLocalCache({ ...localUser, password: newPassword });
   }
 
+  // Invalidación inmediata tras usar el OTP
   activeRecoverySession = null;
   broadcastSync('USERS_CHANGED');
   return { ok: true, identifier: recoveredIdentifier };

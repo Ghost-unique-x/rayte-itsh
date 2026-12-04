@@ -13,10 +13,10 @@ export function renderRegisterView(container, callbacks = {}) {
     sectionId: 'view-register',
     panelTag: 'Crear Cuenta',
     panelTitle: 'Registro de comunidad ITSH',
-    panelDescription: 'Elige tu perfil universitario (Pasajero o Conductor), completa tus datos de residencia y sube tus documentos vigentes para validación.',
+    panelDescription: 'Elige tu perfil universitario (Pasajero o Conductor), completa tus datos y sube tus documentos vigentes.',
     highlights: [
       'Cobertura regional en 11 municipios',
-      'Carga directa de fotos al bucket documentos',
+      'Credencial ITSH vigente obligatoria',
       'Capacidad máxima estricta por tipo de vehículo'
     ],
     formHtml: `
@@ -113,15 +113,22 @@ export function renderRegisterView(container, callbacks = {}) {
           <!-- Campos exclusivos para rol Conductor -->
           <div id="driver-extra-box" class="hidden space-y-3 pt-3 border-t border-slate-200">
             <span class="block text-xs font-bold uppercase text-slate-500 tracking-wider">Datos de Conductor</span>
-            <div>
-              <label for="reg-vehicle" class="block text-xs font-semibold text-slate-700 mb-1">Tipo de vehículo (capacidad máxima estricta) *</label>
-              <select id="reg-vehicle"
-                class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent">
-                <option value="Sedán">Sedán (4 asientos máx.)</option>
-                <option value="SUV">SUV (4 asientos máx.)</option>
-                <option value="Pick-up">Pick-up (5 asientos máx.)</option>
-                <option value="Moto">Moto (1 asiento máx.)</option>
-              </select>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="reg-age" class="block text-xs font-semibold text-slate-700 mb-1">Edad (años) *</label>
+                <input type="number" id="reg-age" min="18" max="85" placeholder="Ej. 22"
+                  class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent" />
+              </div>
+              <div>
+                <label for="reg-vehicle" class="block text-xs font-semibold text-slate-700 mb-1">Tipo de vehículo (máx. asientos) *</label>
+                <select id="reg-vehicle"
+                  class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-accent">
+                  <option value="Sedán">Sedán (4 asientos máx.)</option>
+                  <option value="SUV">SUV (4 asientos máx.)</option>
+                  <option value="Pick-up">Pick-up (5 asientos máx.)</option>
+                  <option value="Moto">Moto (1 asiento máx.)</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -140,7 +147,7 @@ export function renderRegisterView(container, callbacks = {}) {
 
             <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-3">
               <div class="flex-1 min-w-0">
-                <label for="file-idcard" class="block text-xs font-semibold text-slate-700">Foto de credencial del ITSH *</label>
+                <label for="file-idcard" class="block text-xs font-semibold text-slate-700">Foto de credencial vigente del ITSH *</label>
                 <input type="file" id="file-idcard" accept="image/*" required
                   class="mt-1 block w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-white file:text-slate-700" />
               </div>
@@ -176,6 +183,7 @@ export function renderRegisterView(container, callbacks = {}) {
     const driverBox = document.getElementById('driver-extra-box');
     const licenseBox = document.getElementById('license-upload-box');
     const licenseInput = document.getElementById('file-license');
+    const ageInput = document.getElementById('reg-age');
 
     if (roleInput) roleInput.value = role;
 
@@ -185,12 +193,17 @@ export function renderRegisterView(container, callbacks = {}) {
       driverBox?.classList.add('hidden');
       licenseBox?.classList.add('hidden');
       if (licenseInput) licenseInput.required = false;
+      if (ageInput) {
+        ageInput.required = false;
+        ageInput.value = '';
+      }
     } else {
       btnDrv.className = 'border border-accent bg-blue-50/70 p-3.5 rounded-xl text-left transition-colors';
       btnPax.className = 'border border-slate-200 bg-white hover:border-slate-300 p-3.5 rounded-xl text-left transition-colors';
       driverBox?.classList.remove('hidden');
       licenseBox?.classList.remove('hidden');
       if (licenseInput) licenseInput.required = true;
+      if (ageInput) ageInput.required = true;
     }
   }
 
@@ -234,6 +247,7 @@ export function renderRegisterView(container, callbacks = {}) {
       locality: document.getElementById('reg-locality')?.value || '',
       email: document.getElementById('reg-email')?.value || '',
       career: document.getElementById('reg-career')?.value || '',
+      age: document.getElementById('reg-age')?.value || null,
       password: document.getElementById('reg-password')?.value || '',
       confirmPassword: document.getElementById('reg-password-confirm')?.value || '',
       vehicle: document.getElementById('reg-vehicle')?.value || 'Sedán'
