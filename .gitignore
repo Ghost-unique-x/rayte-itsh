@@ -10,3 +10,8 @@ dist/
 .DS_Store
 Thumbs.db
 *.log
+
+# Herramientas y entregables locales
+.agent/
+*.pptx
+iniciar_preview.bat
